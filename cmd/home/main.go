@@ -1,0 +1,443 @@
+// wgf-home: the home agent. Runs on the home server (behind CGNAT), reachable
+// by the VPS over WireGuard. It receives routes from the VPS, listens on the
+// tunnel ports and forwards traffic to devices on the LAN. It also discovers
+// LAN devices so the VPS portal can list them.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"wgforward/internal/discovery"
+	"wgforward/internal/forward"
+	"wgforward/internal/shared"
+)
+
+func envOr(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+type agent struct {
+	token      string
+	vpsIP      net.IP
+	tunnelBind string
+	statePath  string
+	subnets    []discovery.Subnet
+	allowAny   bool
+	started    time.Time
+	fwd        *forward.Manager
+
+	mu       sync.Mutex
+	routes   []shared.Route
+	invalid  map[string]string // route id -> validation error
+	devices  map[string]*shared.Device
+	lastScan time.Time
+	scanMu   sync.Mutex
+}
+
+func main() {
+	listen := flag.String("listen", envOr("WGF_LISTEN", "10.8.0.2:7070"), "API listen address; use this machine's WireGuard IP")
+	token := flag.String("token", os.Getenv("WGF_TOKEN"), "shared secret with the VPS service (env WGF_TOKEN)")
+	vpsIP := flag.String("vps-ip", envOr("WGF_VPS_IP", ""), "only accept API and tunnel traffic from this IP (the VPS WireGuard IP). Strongly recommended")
+	tunnelBind := flag.String("tunnel-bind", envOr("WGF_TUNNEL_BIND", ""), "IP to bind tunnel listeners on (default: host part of -listen)")
+	statePath := flag.String("state", envOr("WGF_STATE", "/var/lib/wgforward/home.json"), "file where the last received routes are persisted")
+	subnetsFlag := flag.String("subnets", envOr("WGF_SUBNETS", ""), "comma-separated LAN CIDRs to scan/allow (default: auto-detect)")
+	allowAny := flag.Bool("allow-any-target", false, "allow forwarding to any IP, not only the LAN subnets and this host")
+	scanEvery := flag.Duration("scan-interval", 5*time.Minute, "how often to sweep the LAN for devices (0 disables periodic sweeps)")
+	flag.Parse()
+
+	if len(*token) < 16 {
+		log.Fatal("a -token (or WGF_TOKEN) of at least 16 characters is required")
+	}
+	a := &agent{
+		token:     *token,
+		statePath: *statePath,
+		allowAny:  *allowAny,
+		started:   time.Now(),
+		fwd:       forward.NewManager(),
+		invalid:   map[string]string{},
+		devices:   map[string]*shared.Device{},
+	}
+	if *vpsIP != "" {
+		if a.vpsIP = net.ParseIP(*vpsIP); a.vpsIP == nil {
+			log.Fatalf("invalid -vps-ip %q", *vpsIP)
+		}
+		a.fwd.Allow = a.fromVPS
+	} else {
+		log.Print("WARNING: -vps-ip not set; tunnel ports accept connections from any source that can reach them")
+	}
+	a.tunnelBind = *tunnelBind
+	if a.tunnelBind == "" {
+		host, _, err := net.SplitHostPort(*listen)
+		if err != nil {
+			log.Fatalf("invalid -listen: %v", err)
+		}
+		a.tunnelBind = host
+	}
+	if *subnetsFlag != "" {
+		s, err := discovery.ParseSubnets(*subnetsFlag)
+		if err != nil {
+			log.Fatalf("invalid -subnets: %v", err)
+		}
+		a.subnets = s
+	} else {
+		a.subnets = discovery.LocalSubnets()
+	}
+	for _, s := range a.subnets {
+		log.Printf("LAN subnet: %s (iface %s)", s.Net, s.Iface)
+	}
+	if len(a.subnets) == 0 {
+		log.Print("WARNING: no LAN subnets detected; use -subnets")
+	}
+
+	a.loadState()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		a.refreshDevices(ctx, true)
+		if *scanEvery <= 0 {
+			return
+		}
+		t := time.NewTicker(*scanEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				a.refreshDevices(ctx, true)
+			}
+		}
+	}()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/status", a.handleStatus)
+	mux.HandleFunc("PUT /api/routes", a.handleRoutes)
+	mux.HandleFunc("GET /api/devices", a.handleDevices)
+	mux.HandleFunc("POST /api/probe", a.handleProbe)
+
+	srv := &http.Server{Addr: *listen, Handler: a.auth(mux), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(sctx)
+	}()
+	log.Printf("wgf-home %s listening on %s (tunnels bind %q)", shared.Version, *listen, a.tunnelBind)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	a.fwd.Close()
+}
+
+func (a *agent) fromVPS(addr net.Addr) bool {
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.Equal(a.vpsIP)
+}
+
+func (a *agent) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.vpsIP != nil {
+			if ra, err := net.ResolveTCPAddr("tcp", r.RemoteAddr); err != nil || !a.fromVPS(ra) {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+		}
+		if !shared.CheckBearer(r, a.token) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+
+// ---- routes ----
+
+func (a *agent) targetAllowed(ip net.IP) bool {
+	if a.allowAny || ip.IsLoopback() {
+		return true
+	}
+	for _, s := range a.subnets {
+		if s.Net.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *agent) validate(r shared.Route) error {
+	if r.ID == "" {
+		return errors.New("missing id")
+	}
+	if !shared.ValidProto(r.Proto) {
+		return fmt.Errorf("invalid protocol %q", r.Proto)
+	}
+	if r.TunnelPort < 1 || r.TunnelPort > 65535 || r.TargetPort < 1 || r.TargetPort > 65535 {
+		return errors.New("port out of range")
+	}
+	ip := net.ParseIP(r.TargetIP)
+	if ip == nil {
+		return fmt.Errorf("invalid target ip %q", r.TargetIP)
+	}
+	if !a.targetAllowed(ip) {
+		return fmt.Errorf("target %s is outside the allowed LAN subnets", r.TargetIP)
+	}
+	return nil
+}
+
+func (a *agent) applyRoutes(routes []shared.Route) {
+	invalid := map[string]string{}
+	var specs []forward.Spec
+	for _, r := range routes {
+		if err := a.validate(r); err != nil {
+			invalid[r.ID] = err.Error()
+			continue
+		}
+		specs = append(specs, forward.Spec{
+			ID:     r.ID,
+			Proto:  r.Proto,
+			Listen: net.JoinHostPort(a.tunnelBind, fmt.Sprint(r.TunnelPort)),
+			Target: net.JoinHostPort(r.TargetIP, fmt.Sprint(r.TargetPort)),
+		})
+	}
+	a.fwd.Apply(specs)
+	a.mu.Lock()
+	a.routes, a.invalid = routes, invalid
+	a.mu.Unlock()
+}
+
+func (a *agent) handleRoutes(w http.ResponseWriter, r *http.Request) {
+	var routes []shared.Route
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&routes); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	a.applyRoutes(routes)
+	a.saveState(routes)
+	a.handleStatus(w, r)
+}
+
+func (a *agent) handleStatus(w http.ResponseWriter, _ *http.Request) {
+	host, _ := os.Hostname()
+	st := shared.AgentStatus{Hostname: host, Version: shared.Version, Started: a.started}
+	for _, s := range a.subnets {
+		st.Subnets = append(st.Subnets, s.Net.String())
+	}
+	live := a.fwd.Status()
+	a.mu.Lock()
+	st.LastScan = a.lastScan
+	for _, rt := range a.routes {
+		rs, ok := live[rt.ID]
+		if !ok {
+			rs = shared.RouteStatus{ID: rt.ID}
+		}
+		if e, bad := a.invalid[rt.ID]; bad {
+			rs.Error = e
+		}
+		st.Routes = append(st.Routes, rs)
+	}
+	a.mu.Unlock()
+	writeJSON(w, st)
+}
+
+func (a *agent) loadState() {
+	data, err := os.ReadFile(a.statePath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("load state: %v", err)
+		}
+		return
+	}
+	var routes []shared.Route
+	if err := json.Unmarshal(data, &routes); err != nil {
+		log.Printf("load state: %v", err)
+		return
+	}
+	log.Printf("restoring %d routes from %s", len(routes), a.statePath)
+	a.applyRoutes(routes)
+}
+
+func (a *agent) saveState(routes []shared.Route) {
+	data, _ := json.MarshalIndent(routes, "", "  ")
+	if err := writeFileAtomic(a.statePath, data); err != nil {
+		log.Printf("save state: %v", err)
+	}
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// ---- devices ----
+
+func (a *agent) refreshDevices(ctx context.Context, sweep bool) {
+	a.scanMu.Lock()
+	defer a.scanMu.Unlock()
+	if sweep {
+		sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		discovery.Sweep(sctx, a.subnets)
+		cancel()
+	}
+	neigh, err := discovery.Neighbors()
+	if err != nil {
+		log.Printf("read neighbors: %v", err)
+	}
+	now := time.Now()
+
+	a.mu.Lock()
+	for _, d := range a.devices {
+		d.Online = false
+	}
+	upsert := func(ip, mac, iface string, self bool) *shared.Device {
+		d := a.devices[ip]
+		if d == nil {
+			d = &shared.Device{IP: ip}
+			a.devices[ip] = d
+		}
+		if mac != "" {
+			d.MAC = mac
+		}
+		if iface != "" {
+			d.Iface = iface
+		}
+		d.Online, d.Self, d.LastSeen = true, self || d.Self, now
+		return d
+	}
+	for _, s := range a.subnets {
+		if s.IP != nil {
+			upsert(s.IP.String(), "", s.Iface, true)
+		}
+	}
+	for _, n := range neigh {
+		ip := net.ParseIP(n.IP)
+		if ip == nil || !a.inSubnets(ip) {
+			continue
+		}
+		upsert(n.IP, n.MAC, n.Iface, false)
+	}
+	var lookup []string
+	for ip, d := range a.devices {
+		if d.Hostname == "" {
+			lookup = append(lookup, ip)
+		}
+	}
+	if sweep {
+		a.lastScan = now
+	}
+	a.mu.Unlock()
+
+	// Reverse DNS outside the lock.
+	if len(lookup) > 0 {
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 32)
+		for _, ip := range lookup {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				name := discovery.ReverseLookup(ctx, ip)
+				if name == "" {
+					return
+				}
+				a.mu.Lock()
+				if d := a.devices[ip]; d != nil {
+					d.Hostname = name
+				}
+				a.mu.Unlock()
+			}()
+		}
+		wg.Wait()
+	}
+}
+
+func (a *agent) inSubnets(ip net.IP) bool {
+	for _, s := range a.subnets {
+		if s.Net.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *agent) handleDevices(w http.ResponseWriter, r *http.Request) {
+	a.refreshDevices(r.Context(), r.URL.Query().Get("scan") == "1")
+	a.mu.Lock()
+	list := make([]shared.Device, 0, len(a.devices))
+	for _, d := range a.devices {
+		list = append(list, *d)
+	}
+	a.mu.Unlock()
+	sort.Slice(list, func(i, j int) bool { return ipLess(list[i].IP, list[j].IP) })
+	writeJSON(w, list)
+}
+
+func ipLess(a, b string) bool {
+	x, y := net.ParseIP(a).To4(), net.ParseIP(b).To4()
+	if x == nil || y == nil {
+		return a < b
+	}
+	return strings.Compare(string(x), string(y)) < 0
+}
+
+func (a *agent) handleProbe(w http.ResponseWriter, r *http.Request) {
+	var req shared.ProbeRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ip := net.ParseIP(req.IP)
+	if ip == nil || req.Port < 1 || req.Port > 65535 {
+		http.Error(w, "invalid ip or port", http.StatusBadRequest)
+		return
+	}
+	if !a.targetAllowed(ip) {
+		writeJSON(w, shared.ProbeResult{Error: "target outside allowed LAN subnets"})
+		return
+	}
+	start := time.Now()
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(req.IP, fmt.Sprint(req.Port)), 3*time.Second)
+	res := shared.ProbeResult{LatencyMs: float64(time.Since(start).Microseconds()) / 1000}
+	if err != nil {
+		res.Error = err.Error()
+	} else {
+		c.Close()
+		res.OK = true
+	}
+	writeJSON(w, res)
+}

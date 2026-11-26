@@ -1,0 +1,83 @@
+// Package shared holds the types exchanged between the VPS service and the
+// home agent.
+package shared
+
+import (
+	"crypto/subtle"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const Version = "0.1.0"
+
+const (
+	ProtoTCP  = "tcp"
+	ProtoUDP  = "udp"
+	ProtoBoth = "both"
+)
+
+func ValidProto(p string) bool { return p == ProtoTCP || p == ProtoUDP || p == ProtoBoth }
+
+// ProtosOverlap reports whether two proto values share a transport, i.e.
+// whether they would collide on the same port number.
+func ProtosOverlap(a, b string) bool { return a == b || a == ProtoBoth || b == ProtoBoth }
+
+// Route is what the home agent needs to know about a rule: listen on
+// TunnelPort (on its WireGuard address) and forward to TargetIP:TargetPort.
+type Route struct {
+	ID         string `json:"id"`
+	Proto      string `json:"proto"`
+	TunnelPort int    `json:"tunnel_port"`
+	TargetIP   string `json:"target_ip"`
+	TargetPort int    `json:"target_port"`
+}
+
+type Stats struct {
+	Active   int64 `json:"active"`
+	Total    int64 `json:"total"`
+	BytesIn  int64 `json:"bytes_in"`
+	BytesOut int64 `json:"bytes_out"`
+}
+
+type RouteStatus struct {
+	ID    string `json:"id"`
+	Error string `json:"error,omitempty"`
+	Stats Stats  `json:"stats"`
+}
+
+type Device struct {
+	IP       string    `json:"ip"`
+	MAC      string    `json:"mac,omitempty"`
+	Hostname string    `json:"hostname,omitempty"`
+	Iface    string    `json:"iface,omitempty"`
+	Online   bool      `json:"online"`
+	Self     bool      `json:"self,omitempty"`
+	LastSeen time.Time `json:"last_seen"`
+}
+
+type AgentStatus struct {
+	Hostname string        `json:"hostname"`
+	Version  string        `json:"version"`
+	Started  time.Time     `json:"started"`
+	Subnets  []string      `json:"subnets"`
+	LastScan time.Time     `json:"last_scan"`
+	Routes   []RouteStatus `json:"routes"`
+}
+
+type ProbeRequest struct {
+	IP   string `json:"ip"`
+	Port int    `json:"port"`
+}
+
+type ProbeResult struct {
+	OK        bool    `json:"ok"`
+	Error     string  `json:"error,omitempty"`
+	LatencyMs float64 `json:"latency_ms"`
+}
+
+// CheckBearer validates an "Authorization: Bearer <token>" header in constant time.
+func CheckBearer(r *http.Request, token string) bool {
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1
+}

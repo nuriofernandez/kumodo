@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wgforward</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <section id="login" class="login" hidden>
+    <form id="login-form" class="card login-card">
+      <h1>wgforward</h1>
+      <p class="muted">Port forwarding from the VPS to your home network.</p>
+      <label>Password
+        <input type="password" id="login-password" autocomplete="current-password" required autofocus>
+      </label>
+      <p id="login-error" class="error" hidden></p>
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+  </section>
+
+  <div id="app" hidden>
+    <header class="topbar">
+      <div class="brand">wgforward</div>
+      <div id="agent-pill" class="pill">…</div>
+      <div class="spacer"></div>
+      <button id="logout" class="ghost">Sign out</button>
+    </header>
+
+    <main>
+      <section class="card" id="agent-card">
+        <div class="agent-grid" id="agent-info"></div>
+        <p id="agent-error" class="error" hidden></p>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>Port forwards</h2>
+          <button id="add-rule" class="primary">+ Add forward</button>
+        </div>
+        <div class="table-wrap">
+          <table id="rules-table">
+            <thead>
+              <tr>
+                <th>Name</th><th>Public</th><th></th><th>Home target</th><th>Status</th><th>Traffic</th><th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="rules-empty" class="empty" hidden>No forwards yet. Add one, or pick a device below and choose “Forward”.</p>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2>Home devices</h2>
+          <div class="actions">
+            <input id="device-filter" type="search" placeholder="Filter…">
+            <label class="check"><input type="checkbox" id="show-offline"> offline</label>
+            <button id="scan" class="secondary">Scan network</button>
+          </div>
+        </div>
+        <p id="devices-error" class="error" hidden></p>
+        <div class="table-wrap">
+          <table id="devices-table">
+            <thead>
+              <tr><th></th><th>Name</th><th>IP</th><th>Hostname</th><th>MAC</th><th>Forwards</th><th></th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="devices-empty" class="empty" hidden>No devices found.</p>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="rule-dialog">
+    <form id="rule-form" method="dialog">
+      <h2 id="rule-title">Add forward</h2>
+      <label>Name
+        <input name="name" placeholder="e.g. Minecraft">
+      </label>
+      <div class="row">
+        <label>Protocol
+          <select name="proto">
+            <option value="tcp">TCP</option>
+            <option value="udp">UDP</option>
+            <option value="both">TCP + UDP</option>
+          </select>
+        </label>
+        <label>Public port (VPS)
+          <input name="public_port" type="number" min="1" max="65535" required>
+        </label>
+      </div>
+      <div class="row">
+        <label class="grow">Home device
+          <input name="target_ip" list="device-options" placeholder="192.168.1.x" required autocomplete="off">
+          <datalist id="device-options"></datalist>
+        </label>
+        <label>Device port
+          <input name="target_port" type="number" min="1" max="65535" required>
+        </label>
+      </div>
+      <label class="check"><input type="checkbox" name="enabled" checked> Enabled</label>
+      <p id="rule-hint" class="muted small"></p>
+      <p id="rule-error" class="error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="rule-test" class="ghost">Test from home</button>
+        <span id="rule-test-result" class="small"></span>
+        <div class="spacer"></div>
+        <button type="button" id="rule-cancel" class="ghost">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="device-dialog">
+    <form id="device-form" method="dialog">
+      <h2>Device</h2>
+      <p class="muted" id="device-ip"></p>
+      <label>Name <input name="name" placeholder="e.g. NAS"></label>
+      <label>Notes <input name="notes"></label>
+      <p id="device-error" class="error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="device-forget" class="danger ghost">Forget</button>
+        <div class="spacer"></div>
+        <button type="button" id="device-cancel" class="ghost">Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
