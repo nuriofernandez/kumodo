@@ -1,18 +1,18 @@
 # Home setup
 
 This guide sets up the **home side** of wgforward: a Linux machine on your LAN
-(Raspberry Pi, NAS, mini PC, ...) that keeps a WireGuard tunnel open to the VPS and
+(Raspberry Pi, NAS, mini PC, ...) that keeps a WireGuard tunnel open to the gateway server and
 runs `wgf-home`, which forwards tunnel traffic to devices on your LAN and discovers
 those devices for the portal.
 
-Set up the VPS first or in parallel: [VPS-SETUP.md](VPS-SETUP.md).
+Set up the gateway server first or in parallel: [GATEWAY-SETUP.md](GATEWAY-SETUP.md).
 
 ```
-VPS (10.8.0.1) ──(wg0)──► this machine 10.8.0.2:4xxxx ──► LAN device 192.168.x.y:PORT
+Gateway server (10.8.0.1) ──(wg0)──► this machine 10.8.0.2:4xxxx ──► LAN device 192.168.x.y:PORT
                           wgf-home, API on 10.8.0.2:7070
 ```
 
-This machine **connects out** to the VPS, so it works behind CGNAT and needs **no
+This machine **connects out** to the gateway server, so it works behind CGNAT and needs **no
 port forwarding on your router**, no iptables rules and no `ip_forward` sysctl.
 
 ## Requirements
@@ -20,8 +20,8 @@ port forwarding on your router**, no iptables rules and no `ip_forward` sysctl.
 - An always-on Linux machine with systemd on the LAN you want to expose
   (Debian / Ubuntu / Raspberry Pi OS commands shown).
 - Root / sudo access.
-- The VPS public IP and its WireGuard public key (`VPS_PUBLIC_KEY`).
-- The shared `WGF_TOKEN` generated during the VPS setup.
+- The gateway server public IP and its WireGuard public key (`GATEWAY_PUBLIC_KEY`).
+- The shared `WGF_TOKEN` generated during the gateway server setup.
 
 Give this machine a **static LAN IP or DHCP reservation**, and do the same for any
 LAN device you plan to forward to — forwards point at fixed IPs.
@@ -59,7 +59,7 @@ sudo pacman -S --needed wireguard-tools
 ```
 
 On Arch, `wg-quick` needs a `resolvconf` implementation **only** if `wg0.conf` has a
-`DNS =` line. This setup does not need one (only VPS traffic goes through the
+`DNS =` line. This setup does not need one (only gateway server traffic goes through the
 tunnel), so leave `DNS` out. If you really want it, install `systemd-resolvconf`
 (when using systemd-resolved) or `openresolv`.
 
@@ -70,12 +70,12 @@ sudo -i
 umask 077
 mkdir -p /etc/wireguard
 wg genkey | tee /etc/wireguard/home.key | wg pubkey > /etc/wireguard/home.pub
-cat /etc/wireguard/home.pub     # <- HOME_PUBLIC_KEY, put it in the VPS wg0.conf
+cat /etc/wireguard/home.pub     # <- HOME_PUBLIC_KEY, put it in the gateway server wg0.conf
 ```
 
 ## 4. Configure `wg0`
 
-> **VPS uses wg-easy?** This machine is still a plain `wg-quick` client. Skip step 3:
+> **Gateway server uses wg-easy?** This machine is still a plain `wg-quick` client. Skip step 3:
 > create a client for this machine in the wg-easy UI, download its config and save
 > it as `/etc/wireguard/wg0.conf` (the file name decides the unit name,
 > `wg-quick@wg0`). Apply the edits below: `AllowedIPs`, `PersistentKeepalive`, and
@@ -91,17 +91,17 @@ Address    = 10.8.0.2/24
 PrivateKey = <contents of /etc/wireguard/home.key>
 
 [Peer]
-PublicKey  = <VPS_PUBLIC_KEY>
-Endpoint   = VPS_PUBLIC_IP:51820
+PublicKey  = <GATEWAY_PUBLIC_KEY>
+Endpoint   = GATEWAY_PUBLIC_IP:51820
 AllowedIPs = 10.8.0.1/32
 PersistentKeepalive = 25
 ```
 
 Notes:
 
-- `AllowedIPs = 10.8.0.1/32` routes **only** VPS traffic through the tunnel. Do not
-  use `0.0.0.0/0` — your home internet traffic must not go through the VPS.
-- `PersistentKeepalive = 25` keeps the CGNAT/NAT mapping open so the VPS can reach
+- `AllowedIPs = 10.8.0.1/32` routes **only** gateway server traffic through the tunnel. Do not
+  use `0.0.0.0/0` — your home internet traffic must not go through the gateway server.
+- `PersistentKeepalive = 25` keeps the CGNAT/NAT mapping open so the gateway server can reach
   this machine at any time. It is required.
 - No `ListenPort` is needed.
 
@@ -111,11 +111,11 @@ Enable and start:
 chmod 600 /etc/wireguard/wg0.conf
 systemctl enable --now wg-quick@wg0
 wg show                 # "latest handshake" should appear within a few seconds
-ping -c3 10.8.0.1       # the VPS
+ping -c3 10.8.0.1       # the gateway server
 ```
 
-If there is no handshake, check that the VPS has your `HOME_PUBLIC_KEY` in its
-`wg0.conf` and that `51820/udp` is open on the VPS firewall.
+If there is no handshake, check that the gateway server has your `HOME_PUBLIC_KEY` in its
+`wg0.conf` and that `51820/udp` is open on the gateway server firewall.
 
 > `wgf-home` is ordered after `wg-quick@wg0` but does not require it: if the tunnel
 > is not up yet the bind fails and systemd retries every 3 s.
@@ -132,10 +132,10 @@ install -m 600 /tmp/home.env.example /etc/wgforward/home.env
 ## 6. Configure `/etc/wgforward/home.env`
 
 ```sh
-WGF_TOKEN=<same token as in the VPS vps.env>
+WGF_TOKEN=<same token as in the gateway server gateway.env>
 
 WGF_LISTEN=10.8.0.2:7070          # agent API on this machine's WireGuard IP
-WGF_VPS_IP=10.8.0.1               # only the VPS may use the API / tunnel ports
+WGF_GATEWAY_IP=10.8.0.1               # only the gateway server may use the API / tunnel ports
 WGF_STATE=/var/lib/wgforward/home.json
 
 # LAN subnets that may be scanned and used as forward targets.
@@ -148,7 +148,7 @@ WGF_STATE=/var/lib/wgforward/home.json
 
 About the settings:
 
-- **`WGF_VPS_IP`** — always set it. Without it the agent warns that tunnel ports
+- **`WGF_GATEWAY_IP`** — always set it. Without it the agent warns that tunnel ports
   accept connections from any source that can reach them.
 - **`WGF_LISTEN`** — must be the WireGuard IP, not `0.0.0.0`, so the API and tunnel
   ports (`40000-40999` by default) are never exposed on your LAN. Tunnel listeners
@@ -176,11 +176,11 @@ wgf-home 0.1.0 listening on 10.8.0.2:7070 (tunnels bind "10.8.0.2")
 forward <id> up: tcp 10.8.0.2:40000 -> 192.168.1.50:443
 ```
 
-Within ~15 seconds the VPS log should report `agent <hostname> (0.1.0) online`.
+Within ~15 seconds the gateway server log should report `agent <hostname> (0.1.0) online`.
 
-The service runs as an unprivileged dynamic user. Routes received from the VPS are
+The service runs as an unprivileged dynamic user. Routes received from the gateway server are
 saved to `/var/lib/wgforward/home.json` and restored on boot, so forwards come back
-even before the VPS reconnects.
+even before the gateway server reconnects.
 
 ## 8. Verify
 
@@ -190,13 +190,13 @@ On this machine:
 ss -lntup | grep 10.8.0.2         # API on :7070 plus one listener per forward
 ```
 
-From the VPS:
+From the gateway server:
 
 ```sh
 curl -s -H "Authorization: Bearer <WGF_TOKEN>" http://10.8.0.2:7070/api/status
 ```
 
-In the portal (see VPS-SETUP step 9), the **Devices** list should show machines on
+In the portal (see GATEWAY-SETUP step 9), the **Devices** list should show machines on
 your LAN; use **Scan** to force a fresh sweep. Device discovery reads the ARP table
 after a quick TCP connect sweep of each subnet, and runs every 5 minutes.
 
@@ -234,7 +234,7 @@ ssh user@HOME_LAN_IP 'sudo install -m 755 /tmp/wgf-home /usr/local/bin/wgf-home 
 | `WARNING: no LAN subnets detected` | Set `WGF_SUBNETS` explicitly. |
 | Rule error `target ... is outside the allowed LAN subnets` | Add the subnet to `WGF_SUBNETS` and restart. |
 | Log: `dial 192.168.x.y:PORT: connection refused` | Service on the LAN device not running / wrong port. Use **Probe** in the portal. |
-| Log: `rejected connection from ...` | Something other than the VPS (`WGF_VPS_IP`) hit a tunnel port. |
+| Log: `rejected connection from ...` | Something other than the gateway server (`WGF_GATEWAY_IP`) hit a tunnel port. |
 | Tunnel drops after idle periods | `PersistentKeepalive = 25` missing in `wg0.conf`. |
 | Handshake OK but large transfers stall | Add `MTU = 1380` under `[Interface]` on both sides. |
 | Devices list empty / no hostnames | Hostnames come from reverse DNS (your router). Devices that never answer ARP won't show. |

@@ -1,4 +1,4 @@
-// wgf-vps: runs on the VPS. Holds the port-forward rules, opens the public
+// wgf-gateway: runs on the gateway server. Holds the port-forward rules, opens the public
 // listeners, pushes routes to the home agent over WireGuard, and serves the
 // management portal.
 package main
@@ -40,7 +40,7 @@ func main() {
 	password := flag.String("password", os.Getenv("WGF_PASSWORD"), "portal password (env WGF_PASSWORD)")
 	agentURL := flag.String("agent", envOr("WGF_AGENT", "http://10.8.0.2:7070"), "home agent API URL (its WireGuard address)")
 	token := flag.String("token", os.Getenv("WGF_TOKEN"), "shared secret with the home agent (env WGF_TOKEN)")
-	dataPath := flag.String("data", envOr("WGF_DATA", "/var/lib/wgforward/vps.json"), "state file")
+	dataPath := flag.String("data", envOr("WGF_DATA", "/var/lib/wgforward/gateway.json"), "state file")
 	bind := flag.String("bind", envOr("WGF_BIND", ""), "IP to bind public listeners on (default: all interfaces)")
 	reservedFlag := flag.String("reserved", envOr("WGF_RESERVED", "22,51820"), "comma-separated public ports that may never be forwarded (portal port is added automatically)")
 	tunnelRange := flag.String("tunnel-ports", envOr("WGF_TUNNEL_PORTS", "40000-40999"), "port range used on the home agent's WireGuard IP for tunnels")
@@ -114,7 +114,7 @@ func main() {
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
-	log.Printf("wgf-vps %s: portal on http://%s, agent %s", shared.Version, *listen, *agentURL)
+	log.Printf("wgf-gateway %s: portal on http://%s, agent %s", shared.Version, *listen, *agentURL)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

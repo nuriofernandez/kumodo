@@ -1,4 +1,4 @@
-// Package shared holds the types exchanged between the VPS service and the
+// Package shared holds the types exchanged between the gateway server and the
 // home agent.
 package shared
 

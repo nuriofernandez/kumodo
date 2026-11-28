@@ -129,8 +129,8 @@ function totals() {
   for (const r of rules()) {
     if (!r.enabled) continue;
     t.enabled++;
-    if (r.vps && !r.vps.error) t.listening++;
-    const s = r.vps && r.vps.stats;
+    if (r.gateway && !r.gateway.error) t.listening++;
+    const s = r.gateway && r.gateway.stats;
     if (s) { t.active += s.active; t.total += s.total; t.in += s.bytes_in; t.out += s.bytes_out; }
   }
   return t;
@@ -145,7 +145,7 @@ function issues() {
   }
   for (const r of rules()) {
     if (!r.enabled) continue;
-    if (r.vps && r.vps.error) out.push({ level: "bad", text: `“${r.name}”: public port ${r.public_port} is not listening on the VPS`, detail: r.vps.error, rule: r.id });
+    if (r.gateway && r.gateway.error) out.push({ level: "bad", text: `“${r.name}”: public port ${r.public_port} is not listening on the gateway server`, detail: r.gateway.error, rule: r.id });
     if (d.agent.online && r.home && r.home.error) out.push({ level: "bad", text: `“${r.name}”: the home agent rejected this forward`, detail: r.home.error, rule: r.id });
     const dev = deviceByIP(r.target_ip);
     if (dev && !dev.online && d.agent.online) out.push({ level: "warn", text: `“${r.name}”: target ${r.target_ip} (${deviceLabel(dev) || "device"}) looks offline`, rule: r.id });
@@ -289,11 +289,11 @@ function renderChrome() {
   const st = d.agent.status;
   const stat = (label, value, title) => h("span.top-stat", { title }, h("span", null, label), h("strong", null, value));
   $("#top-stats").replaceChildren(
-    stat("VPS up", fmtUptime(d.vps && d.vps.started), "VPS service uptime"),
+    stat("Gateway up", fmtUptime(d.gateway && d.gateway.started), "Gateway server uptime"),
     stat("Agent up", d.agent.online && st ? fmtUptime(st.started) : "—", "Home agent uptime"),
     stat("Forwards", `${t.listening}/${rules().length}`, "Listening / total forwards"),
     stat("Connections", String(t.active), "Open connections right now"),
-    stat("Traffic", `↓${fmtBytes(t.in)} ↑${fmtBytes(t.out)}`, "Since the VPS service started"),
+    stat("Traffic", `↓${fmtBytes(t.in)} ↑${fmtBytes(t.out)}`, "Since the gateway server started"),
   );
 
   $("#nav-status-dot").className = "nav-dot " + o.cls;
@@ -325,7 +325,7 @@ function renderStatus() {
   const st = a.status;
   const t = totals();
   const list = issues();
-  const vpsBad = rules().some((r) => r.enabled && r.vps && r.vps.error);
+  const gatewayBad = rules().some((r) => r.enabled && r.gateway && r.gateway.error);
   const homeBad = rules().some((r) => r.enabled && r.home && r.home.error);
   const devOnline = state.devices.filter((x) => x.online).length;
   const tunnel = a.online ? "ok" : "bad";
@@ -338,9 +338,9 @@ function renderStatus() {
     link(tunnel, "WireGuard"),
     node(tunnel, "globe", "Internet", "encrypted tunnel", null, null),
     link(tunnel, a.online ? "synced " + fmtAgo(a.last_sync) : "no connection"),
-    node(vpsBad ? "warn" : "ok", "server", "VPS",
-      d.public_host || (d.vps && d.vps.hostname) || "this server", null, vpsBad ? "Warning" : "Online"),
-    link(t.enabled === 0 ? "idle" : vpsBad ? "warn" : "ok",
+    node(gatewayBad ? "warn" : "ok", "server", "Gateway server",
+      d.public_host || (d.gateway && d.gateway.hostname) || "this server", null, gatewayBad ? "Warning" : "Online"),
+    link(t.enabled === 0 ? "idle" : gatewayBad ? "warn" : "ok",
       t.enabled === 0 ? "no forwards" : `${t.listening} public port${t.listening === 1 ? "" : "s"}`),
     node(t.enabled === 0 ? "idle" : "ok", "globe", "Internet", "public clients",
       `${t.active} active connection${t.active === 1 ? "" : "s"}`, null),
@@ -359,7 +359,7 @@ function renderStatus() {
 
   const item = (label, value) => h("div.stat", null, h("span", null, label), h("strong", null, value));
   $("#stats-grid").replaceChildren(
-    item("VPS uptime", fmtUptime(d.vps && d.vps.started)),
+    item("Gateway uptime", fmtUptime(d.gateway && d.gateway.started)),
     item("Agent uptime", a.online && st ? fmtUptime(st.started) : "—"),
     item("Home server", st ? `${agentName(st)} (v${st.version})` : "—"),
     item("Last sync", fmtAgo(a.last_sync)),
@@ -379,11 +379,11 @@ function renderStatus() {
 
 function ruleStatus(r) {
   if (!r.enabled) return h("span.status-off", null, "Disabled");
-  if (r.vps && r.vps.error) return h("span.status-bad", { title: r.vps.error }, "VPS: " + r.vps.error);
+  if (r.gateway && r.gateway.error) return h("span.status-bad", { title: r.gateway.error }, "Gateway: " + r.gateway.error);
   if (!state.data.agent.online) return h("span.status-bad", null, "Home agent offline");
   if (r.home && r.home.error) return h("span.status-bad", { title: r.home.error }, "Home: " + r.home.error);
   if (!r.home) return h("span.status-off", null, "Syncing…");
-  const s = r.vps ? r.vps.stats : { active: 0, total: 0 };
+  const s = r.gateway ? r.gateway.stats : { active: 0, total: 0 };
   return h("span.status-ok", null, "Active", h("span.sub", null, `${s.active} open · ${s.total} total`));
 }
 
@@ -395,7 +395,7 @@ function renderRules() {
     const toggle = h("label.switch", { title: r.enabled ? "Disable" : "Enable" },
       h("input", { type: "checkbox", checked: r.enabled, onchange: (e) => toggleRule(r, e.target.checked) }),
       h("span"));
-    const stats = r.vps ? r.vps.stats : null;
+    const stats = r.gateway ? r.gateway.stats : null;
     return h("tr", { id: "rule-" + r.id, class: [r.enabled ? "" : "disabled", state.highlight === r.id ? "flash" : ""].join(" ").trim() },
       h("td", null, r.name, h("span.sub", null, protoLabel[r.proto])),
       h("td", null, h("span.mono", null, (host || "") + ":" + r.public_port)),
@@ -539,13 +539,13 @@ function renderAbout() {
   $("#about-config").replaceChildren(...[
     kv("Public address", d.public_host
       ? [h("span.mono", null, d.public_host), h("span.tag", { title: "Looked up via ipinfo.io every 6 hours" }, "auto-detected")]
-      : "unknown (lookup failed, see the wgf-vps log)"),
-    kv("Portal", h("span.mono", null, d.vps ? d.vps.listen : "—")),
-    kv("Home agent API", h("span.mono", null, d.vps ? d.vps.agent : "—")),
+      : "unknown (lookup failed, see the wgf-gateway log)"),
+    kv("Portal", h("span.mono", null, d.gateway ? d.gateway.listen : "—")),
+    kv("Home agent API", h("span.mono", null, d.gateway ? d.gateway.agent : "—")),
     kv("Tunnel ports", h("span.mono", null, d.tunnel_range.join("–"))),
     kv("Reserved public ports", h("span.mono", null, d.reserved.join(", "))),
     kv("LAN subnets", st && st.subnets ? h("span.mono", null, st.subnets.join(", ")) : "—"),
-    kv("VPS host", d.vps ? d.vps.hostname : "—"),
+    kv("Gateway host", d.gateway ? d.gateway.hostname : "—"),
     kv("Home name", st ? agentName(st) : "—"),
     kv("Home host", st ? `${st.hostname} (agent v${st.version})` : "—"),
   ].flat());
@@ -593,7 +593,7 @@ function openRule(rule, presetIP, presetPort) {
   const d = state.data;
   $("#rule-hint").textContent = d
     ? `Reserved public ports: ${d.reserved.join(", ")}. Ports ${d.tunnel_range.join("-")} are used internally for tunnels. ` +
-      `Remember to open the public port in the VPS firewall.`
+      `Remember to open the public port in the gateway server firewall.`
     : "";
   ruleDialog.showModal();
   (rule || presetPort ? f.public_port : presetIP ? f.target_port : f.name).focus();

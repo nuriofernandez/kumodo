@@ -122,14 +122,14 @@
             <div>
               <h3>Kumodo <span id="about-version" class="tag"></span></h3>
               <p><strong>Kumo</strong> (雲, cloud) + <strong>To/Do</strong> (戸, door): a door through the cloud to your home network.</p>
-              <p class="muted">Your home server keeps a WireGuard tunnel open to the VPS. Kumodo listens on public ports on the VPS and forwards each connection through the tunnel to the home agent, which hands it to the right device on your LAN. It works behind CGNAT, and no router configuration is needed.</p>
+              <p class="muted">Your home server keeps a WireGuard tunnel open to the gateway server. Kumodo listens on public ports on the gateway server and forwards each connection through the tunnel to the home agent, which hands it to the right device on your LAN. It works behind CGNAT, and no router configuration is needed.</p>
             </div>
           </div>
           <div class="card">
             <h3>How traffic flows</h3>
             <ol class="flow">
-              <li>A client connects to <span class="mono">VPS:public port</span>.</li>
-              <li>The VPS service sends it over WireGuard to a tunnel port on the home agent.</li>
+              <li>A client connects to <span class="mono">gateway:public port</span>.</li>
+              <li>The gateway server sends it over WireGuard to a tunnel port on the home agent.</li>
               <li>The home agent connects to <span class="mono">device IP:port</span> on your LAN and relays the data.</li>
             </ol>
             <p class="muted small">LAN devices see connections as coming from the home server, not from the original client.</p>
@@ -157,7 +157,7 @@
             <option value="both">TCP + UDP</option>
           </select>
         </label>
-        <label>Public port (VPS)
+        <label>Public port (gateway)
           <input name="public_port" type="number" min="1" max="65535" required>
         </label>
       </div>

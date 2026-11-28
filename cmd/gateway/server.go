@@ -250,8 +250,8 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 
 type ruleView struct {
 	Rule
-	VPS  *shared.RouteStatus `json:"vps,omitempty"`
-	Home *shared.RouteStatus `json:"home,omitempty"`
+	Gateway *shared.RouteStatus `json:"gateway,omitempty"`
+	Home    *shared.RouteStatus `json:"home,omitempty"`
 }
 
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -276,7 +276,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		v := ruleView{Rule: rule}
 		if rule.Enabled {
 			if st, ok := local[rule.ID]; ok {
-				v.VPS = &st
+				v.Gateway = &st
 			}
 			if st, ok := home[rule.ID]; ok {
 				v.Home = &st
@@ -299,7 +299,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"reserved":     reserved,
 		"tunnel_range": []int{s.tunLo, s.tunHi},
 		"version":      shared.Version,
-		"vps": map[string]any{
+		"gateway": map[string]any{
 			"hostname": s.hostname,
 			"started":  s.started,
 			"listen":   s.listen,

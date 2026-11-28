@@ -1,5 +1,5 @@
 [Unit]
-Description=wgforward VPS service (public port forwards + portal)
+Description=wgforward gateway server (public port forwards + portal)
 # WireGuard may come from wg-quick or from a container (e.g. wg-easy with
 # network_mode: host), so it is ordered after both but required by neither.
 # Until wg0 has 10.8.0.1 the bind fails and systemd retries (Restart=always).
@@ -8,8 +8,8 @@ Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-EnvironmentFile=/etc/wgforward/vps.env
-ExecStart=/usr/local/bin/wgf-vps
+EnvironmentFile=/etc/wgforward/gateway.env
+ExecStart=/usr/local/bin/wgf-gateway
 StateDirectory=wgforward
 DynamicUser=yes
 # Allow binding public ports below 1024 (80, 443, ...)

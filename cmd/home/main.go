@@ -1,7 +1,7 @@
 // wgf-home: the home agent. Runs on the home server (behind CGNAT), reachable
-// by the VPS over WireGuard. It receives routes from the VPS, listens on the
+// by the gateway server over WireGuard. It receives routes from the gateway server, listens on the
 // tunnel ports and forwards traffic to devices on the LAN. It also discovers
-// LAN devices so the VPS portal can list them.
+// LAN devices so the gateway server portal can list them.
 package main
 
 import (
@@ -36,7 +36,7 @@ func envOr(k, def string) string {
 
 type agent struct {
 	token      string
-	vpsIP      net.IP
+	gatewayIP  net.IP
 	tunnelBind string
 	statePath  string
 	name       string
@@ -57,8 +57,8 @@ type agent struct {
 
 func main() {
 	listen := flag.String("listen", envOr("WGF_LISTEN", "10.8.0.2:7070"), "API listen address; use this machine's WireGuard IP")
-	token := flag.String("token", os.Getenv("WGF_TOKEN"), "shared secret with the VPS service (env WGF_TOKEN)")
-	vpsIP := flag.String("vps-ip", envOr("WGF_VPS_IP", ""), "only accept API and tunnel traffic from this IP (the VPS WireGuard IP). Strongly recommended")
+	token := flag.String("token", os.Getenv("WGF_TOKEN"), "shared secret with the gateway server (env WGF_TOKEN)")
+	gatewayIP := flag.String("gateway-ip", envOr("WGF_GATEWAY_IP", ""), "only accept API and tunnel traffic from this IP (the gateway server WireGuard IP). Strongly recommended")
 	tunnelBind := flag.String("tunnel-bind", envOr("WGF_TUNNEL_BIND", ""), "IP to bind tunnel listeners on (default: host part of -listen)")
 	statePath := flag.String("state", envOr("WGF_STATE", "/var/lib/wgforward/home.json"), "file where the last received routes are persisted")
 	nameFlag := flag.String("name", envOr("WGF_NAME", ""), "display name shown in the portal (default: hostname up to the first dot)")
@@ -80,13 +80,13 @@ func main() {
 		invalid:   map[string]string{},
 		devices:   map[string]*shared.Device{},
 	}
-	if *vpsIP != "" {
-		if a.vpsIP = net.ParseIP(*vpsIP); a.vpsIP == nil {
-			log.Fatalf("invalid -vps-ip %q", *vpsIP)
+	if *gatewayIP != "" {
+		if a.gatewayIP = net.ParseIP(*gatewayIP); a.gatewayIP == nil {
+			log.Fatalf("invalid -gateway-ip %q", *gatewayIP)
 		}
-		a.fwd.Allow = a.fromVPS
+		a.fwd.Allow = a.fromGateway
 	} else {
-		log.Print("WARNING: -vps-ip not set; tunnel ports accept connections from any source that can reach them")
+		log.Print("WARNING: -gateway-ip not set; tunnel ports accept connections from any source that can reach them")
 	}
 	a.tunnelBind = *tunnelBind
 	if a.tunnelBind == "" {
@@ -168,19 +168,19 @@ func displayName(name string) string {
 	return host
 }
 
-func (a *agent) fromVPS(addr net.Addr) bool {
+func (a *agent) fromGateway(addr net.Addr) bool {
 	host, _, err := net.SplitHostPort(addr.String())
 	if err != nil {
 		return false
 	}
 	ip := net.ParseIP(host)
-	return ip != nil && ip.Equal(a.vpsIP)
+	return ip != nil && ip.Equal(a.gatewayIP)
 }
 
 func (a *agent) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if a.vpsIP != nil {
-			if ra, err := net.ResolveTCPAddr("tcp", r.RemoteAddr); err != nil || !a.fromVPS(ra) {
+		if a.gatewayIP != nil {
+			if ra, err := net.ResolveTCPAddr("tcp", r.RemoteAddr); err != nil || !a.fromGateway(ra) {
 				http.Error(w, "forbidden", http.StatusForbidden)
 				return
 			}

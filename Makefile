@@ -4,9 +4,9 @@ GOARCH ?= amd64
 # Use sudo for install steps unless already root.
 SUDO := $(shell [ "$$(id -u)" = 0 ] || echo sudo)
 
-.PHONY: build test clean vps-install home-install
+.PHONY: build test clean gateway-install home-install
 build:
-	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath -ldflags="-s -w" -o bin/wgf-vps ./cmd/vps
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath -ldflags="-s -w" -o bin/wgf-gateway ./cmd/gateway
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath -ldflags="-s -w" -o bin/wgf-home ./cmd/home
 
 test:
@@ -15,7 +15,7 @@ test:
 clean:
 	rm -rf bin
 
-# install_service,<vps|home>: run on the target machine from a checkout of this
+# install_service,<gateway|home>: run on the target machine from a checkout of this
 # repo. Builds for the local machine, installs the binary and systemd unit, and
 # restarts the service. On first install it creates /etc/wgforward/<name>.env
 # from the example and stops so you can edit it; an existing env file is never
@@ -38,9 +38,9 @@ define install_service
 	fi
 endef
 
-# On the VPS:          make vps-install
-vps-install:
-	$(call install_service,vps)
+# On the gateway server: make gateway-install
+gateway-install:
+	$(call install_service,gateway)
 
 # On the home server:  make home-install
 home-install:
