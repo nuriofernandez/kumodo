@@ -141,6 +141,9 @@ WGF_STATE=/var/lib/wgforward/home.json
 # LAN subnets that may be scanned and used as forward targets.
 # Leave unset to auto-detect from the network interfaces.
 #WGF_SUBNETS=192.168.1.0/24
+
+# Name shown in the portal (default: hostname up to the first dot).
+#WGF_NAME=home
 ```
 
 About the settings:

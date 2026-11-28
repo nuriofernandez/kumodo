@@ -115,6 +115,9 @@ const serviceNames = {
   51413: "BitTorrent",
 };
 
+// Home agent display name; older agents only send the full hostname.
+const agentName = (st) => (st ? st.name || st.hostname : "");
+
 function deviceByIP(ip) { return state.devices.find((d) => d.ip === ip); }
 function deviceLabel(d) { return d ? d.name || d.hostname || (d.self ? "home server" : "") : ""; }
 const rules = () => (state.data ? state.data.rules : []);
@@ -329,7 +332,7 @@ function renderStatus() {
 
   $("#diagram").replaceChildren(
     node(a.online ? (homeBad ? "warn" : "ok") : "bad", "home", "Home agent",
-      st ? st.hostname : "unknown",
+      st ? agentName(st) : "unknown",
       a.online ? `${devOnline} LAN device${devOnline === 1 ? "" : "s"} online` : null,
       a.online ? (homeBad ? "Warning" : "Online") : "Offline"),
     link(tunnel, "WireGuard"),
@@ -358,7 +361,7 @@ function renderStatus() {
   $("#stats-grid").replaceChildren(
     item("VPS uptime", fmtUptime(d.vps && d.vps.started)),
     item("Agent uptime", a.online && st ? fmtUptime(st.started) : "—"),
-    item("Home server", st ? `${st.hostname} (v${st.version})` : "—"),
+    item("Home server", st ? `${agentName(st)} (v${st.version})` : "—"),
     item("Last sync", fmtAgo(a.last_sync)),
     item("Forwards listening", `${t.listening} of ${rules().length}`),
     item("Open connections", String(t.active)),
@@ -543,6 +546,7 @@ function renderAbout() {
     kv("Reserved public ports", h("span.mono", null, d.reserved.join(", "))),
     kv("LAN subnets", st && st.subnets ? h("span.mono", null, st.subnets.join(", ")) : "—"),
     kv("VPS host", d.vps ? d.vps.hostname : "—"),
+    kv("Home name", st ? agentName(st) : "—"),
     kv("Home host", st ? `${st.hostname} (agent v${st.version})` : "—"),
   ].flat());
 }

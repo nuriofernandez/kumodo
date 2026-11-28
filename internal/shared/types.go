@@ -69,7 +69,8 @@ type PortScanRequest struct {
 }
 
 type AgentStatus struct {
-	Hostname string        `json:"hostname"`
+	Name     string        `json:"name"`     // display name (WGF_NAME or short hostname)
+	Hostname string        `json:"hostname"` // full OS hostname
 	Version  string        `json:"version"`
 	Started  time.Time     `json:"started"`
 	Subnets  []string      `json:"subnets"`

@@ -112,7 +112,7 @@ func (s *Server) syncOnce(ctx context.Context) {
 		return
 	}
 	if !s.agentOnline {
-		log.Printf("agent %s (%s) online", st.Hostname, st.Version)
+		log.Printf("agent %s (%s, %s) online", st.Name, st.Hostname, st.Version)
 	}
 	s.agentOnline, s.agentStatus, s.lastSync, s.lastErr = true, st, time.Now(), ""
 }

@@ -39,6 +39,7 @@ type agent struct {
 	vpsIP      net.IP
 	tunnelBind string
 	statePath  string
+	name       string
 	subnets    []discovery.Subnet
 	allowAny   bool
 	started    time.Time
@@ -60,6 +61,7 @@ func main() {
 	vpsIP := flag.String("vps-ip", envOr("WGF_VPS_IP", ""), "only accept API and tunnel traffic from this IP (the VPS WireGuard IP). Strongly recommended")
 	tunnelBind := flag.String("tunnel-bind", envOr("WGF_TUNNEL_BIND", ""), "IP to bind tunnel listeners on (default: host part of -listen)")
 	statePath := flag.String("state", envOr("WGF_STATE", "/var/lib/wgforward/home.json"), "file where the last received routes are persisted")
+	nameFlag := flag.String("name", envOr("WGF_NAME", ""), "display name shown in the portal (default: hostname up to the first dot)")
 	subnetsFlag := flag.String("subnets", envOr("WGF_SUBNETS", ""), "comma-separated LAN CIDRs to scan/allow (default: auto-detect)")
 	allowAny := flag.Bool("allow-any-target", false, "allow forwarding to any IP, not only the LAN subnets and this host")
 	scanEvery := flag.Duration("scan-interval", 5*time.Minute, "how often to sweep the LAN for devices (0 disables periodic sweeps)")
@@ -71,6 +73,7 @@ func main() {
 	a := &agent{
 		token:     *token,
 		statePath: *statePath,
+		name:      displayName(*nameFlag),
 		allowAny:  *allowAny,
 		started:   time.Now(),
 		fwd:       forward.NewManager(),
@@ -150,6 +153,19 @@ func main() {
 		log.Fatal(err)
 	}
 	a.fwd.Close()
+}
+
+// displayName returns name if set, else the hostname without its domain
+// ("masaoarch.cluster.example.com" -> "masaoarch").
+func displayName(name string) string {
+	if name = strings.TrimSpace(name); name != "" {
+		return name
+	}
+	host, _ := os.Hostname()
+	if short, _, ok := strings.Cut(host, "."); ok && short != "" {
+		return short
+	}
+	return host
 }
 
 func (a *agent) fromVPS(addr net.Addr) bool {
@@ -250,7 +266,7 @@ func (a *agent) handleRoutes(w http.ResponseWriter, r *http.Request) {
 
 func (a *agent) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	host, _ := os.Hostname()
-	st := shared.AgentStatus{Hostname: host, Version: shared.Version, Started: a.started}
+	st := shared.AgentStatus{Name: a.name, Hostname: host, Version: shared.Version, Started: a.started}
 	for _, s := range a.subnets {
 		st.Subnets = append(st.Subnets, s.Net.String())
 	}
