@@ -139,17 +139,17 @@ label.check input { width: auto; }
 /* ---------- layout: content + right sidebar ---------- */
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
+  grid-template-columns: 220px minmax(0, 1fr);
   max-width: 1360px;
   margin: 0 auto;
   min-height: calc(100vh - 58px);
 }
 main { padding: 24px; min-width: 0; }
-.view { display: grid; gap: 18px; }
+.view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .view-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
 .sidebar {
-  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
   padding: 24px 14px;
   display: flex; flex-direction: column; gap: 4px;
   position: sticky; top: 58px; align-self: start;
@@ -332,11 +332,11 @@ dialog h2 { margin-bottom: 16px; font-size: 17px; }
 }
 @keyframes flow-v { from { top: 0; } to { top: calc(100% - 6px); } }
 @media (max-width: 760px) {
-  .layout { grid-template-columns: 1fr; }
+  .layout { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .sidebar {
     order: -1; position: sticky; top: 53px; z-index: 4; height: auto;
     flex-direction: row; overflow-x: auto; padding: 8px 12px; gap: 4px;
-    border-left: none; border-bottom: 1px solid var(--border); background: var(--bg);
+    border-right: none; border-bottom: 1px solid var(--border); background: var(--bg);
   }
   .sidebar a { white-space: nowrap; padding: 7px 11px; }
   .nav-dot, .nav-count { margin-left: 2px; }
