@@ -24,17 +24,16 @@ const sessionCookie = "wgf_session"
 const sessionTTL = 7 * 24 * time.Hour
 
 type Server struct {
-	password   string
-	bind       string
-	publicHost string
-	agentHost  string
-	reserved   map[int]bool
-	tunLo      int
-	tunHi      int
-	listen     string
-	agentURL   string
-	hostname   string
-	started    time.Time
+	password  string
+	bind      string
+	agentHost string
+	reserved  map[int]bool
+	tunLo     int
+	tunHi     int
+	listen    string
+	agentURL  string
+	hostname  string
+	started   time.Time
 
 	store *Store
 	agent *AgentClient
@@ -51,6 +50,7 @@ type Server struct {
 	agentStatus *shared.AgentStatus
 	lastSync    time.Time
 	lastErr     string
+	detectedIP  string
 	devCache    []shared.Device
 }
 
@@ -284,6 +284,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 		views = append(views, v)
 	}
+	s.amu.Lock()
+	pubAddr := s.detectedIP
+	s.amu.Unlock()
 	reserved := []int{}
 	for p := range s.reserved {
 		reserved = append(reserved, p)
@@ -292,7 +295,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"agent":        agent,
 		"rules":        views,
-		"public_host":  s.publicHost,
+		"public_host":  pubAddr,
 		"reserved":     reserved,
 		"tunnel_range": []int{s.tunLo, s.tunHi},
 		"version":      shared.Version,

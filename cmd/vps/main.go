@@ -42,7 +42,6 @@ func main() {
 	token := flag.String("token", os.Getenv("WGF_TOKEN"), "shared secret with the home agent (env WGF_TOKEN)")
 	dataPath := flag.String("data", envOr("WGF_DATA", "/var/lib/wgforward/vps.json"), "state file")
 	bind := flag.String("bind", envOr("WGF_BIND", ""), "IP to bind public listeners on (default: all interfaces)")
-	publicHost := flag.String("public-host", envOr("WGF_PUBLIC_HOST", ""), "hostname/IP shown in the portal for public addresses")
 	reservedFlag := flag.String("reserved", envOr("WGF_RESERVED", "22,51820"), "comma-separated public ports that may never be forwarded (portal port is added automatically)")
 	tunnelRange := flag.String("tunnel-ports", envOr("WGF_TUNNEL_PORTS", "40000-40999"), "port range used on the home agent's WireGuard IP for tunnels")
 	syncEvery := flag.Duration("sync-interval", 15*time.Second, "how often to re-push routes to the home agent")
@@ -85,27 +84,27 @@ func main() {
 
 	hostname, _ := os.Hostname()
 	s := &Server{
-		listen:     *listen,
-		agentURL:   *agentURL,
-		hostname:   hostname,
-		started:    time.Now(),
-		password:   *password,
-		bind:       *bind,
-		publicHost: *publicHost,
-		agentHost:  u.Hostname(),
-		reserved:   reserved,
-		tunLo:      tunLo,
-		tunHi:      tunHi,
-		store:      store,
-		agent:      NewAgentClient(*agentURL, *token),
-		fwd:        forward.NewManager(),
-		sessions:   map[string]time.Time{},
-		syncCh:     make(chan struct{}, 1),
+		listen:    *listen,
+		agentURL:  *agentURL,
+		hostname:  hostname,
+		started:   time.Now(),
+		password:  *password,
+		bind:      *bind,
+		agentHost: u.Hostname(),
+		reserved:  reserved,
+		tunLo:     tunLo,
+		tunHi:     tunHi,
+		store:     store,
+		agent:     NewAgentClient(*agentURL, *token),
+		fwd:       forward.NewManager(),
+		sessions:  map[string]time.Time{},
+		syncCh:    make(chan struct{}, 1),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go s.syncLoop(ctx, *syncEvery)
+	go s.publicIPLoop(ctx, 6*time.Hour) // public IP shown in the portal
 
 	static, _ := fs.Sub(webFS, "web")
 	srv := &http.Server{Addr: *listen, Handler: s.routes(static), ReadHeaderTimeout: 10 * time.Second}

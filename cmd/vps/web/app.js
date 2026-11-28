@@ -367,7 +367,7 @@ function renderStatus() {
     item("Devices online", `${devOnline} of ${state.devices.length}`),
     item("Last LAN scan", st ? fmtAgo(st.last_scan) : "—"),
     item("LAN subnets", st && st.subnets ? st.subnets.join(", ") : "—"),
-    item("Public address", d.public_host || "VPS public IP"),
+    item("Public address", d.public_host || "unknown"),
   );
   $("#status-updated").textContent = "Updated " + new Date(state.updated).toLocaleTimeString();
 }
@@ -534,7 +534,9 @@ function renderAbout() {
   $("#about-version").textContent = "v" + d.version;
   const kv = (k, v) => [h("dt", null, k), h("dd", null, v)];
   $("#about-config").replaceChildren(...[
-    kv("Public address", d.public_host || "not set (WGF_PUBLIC_HOST)"),
+    kv("Public address", d.public_host
+      ? [h("span.mono", null, d.public_host), h("span.tag", { title: "Looked up via ipinfo.io every 6 hours" }, "auto-detected")]
+      : "unknown (lookup failed, see the wgf-vps log)"),
     kv("Portal", h("span.mono", null, d.vps ? d.vps.listen : "—")),
     kv("Home agent API", h("span.mono", null, d.vps ? d.vps.agent : "—")),
     kv("Tunnel ports", h("span.mono", null, d.tunnel_range.join("–"))),

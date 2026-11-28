@@ -215,13 +215,15 @@ WGF_LISTEN=10.8.0.1:8080                     # portal, VPN-only
 WGF_AGENT=http://10.8.0.2:7070               # home agent API
 WGF_DATA=/var/lib/wgforward/vps.json
 
-#WGF_PUBLIC_HOST=vps.example.com             # shown in the portal
 WGF_RESERVED=22,51820
 WGF_TUNNEL_PORTS=40000-40999
 ```
 
 Optional: `WGF_BIND=<public IP>` binds public listeners to a single address instead of
 all interfaces.
+
+The public IP shown in the portal is detected automatically. At startup and every 6
+hours, `wgf-vps` asks `https://ipinfo.io/ip`. The VPS needs outbound HTTPS for this.
 
 ## 8. Start the service
 
