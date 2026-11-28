@@ -3,15 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>wgforward</title>
+  <title>Kumodo</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="icon" href="data:,">
+  <link rel="icon" href="icon.png" type="image/png">
+  <link rel="apple-touch-icon" href="icon.png">
 </head>
 <body>
+  <!-- Icon sprite. Symbols are referenced with <use href="#i-…">. -->
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-status" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-devices" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></g></symbol>
+    <symbol id="i-forwards" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></g></symbol>
+    <symbol id="i-about" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></g></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></g></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></g></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></g></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l4-4-4-4M14 12H4"/></g></symbol>
+  </svg>
+
   <section id="login" class="login" hidden>
     <form id="login-form" class="card login-card">
-      <h1>wgforward</h1>
-      <p class="muted">Port forwarding from the VPS to your home network.</p>
+      <div class="login-brand"><img class="logo" src="icon.png" alt=""><h1>Kumodo</h1></div>
+      <p class="muted">A door through the cloud to your home network.</p>
       <label>Password
         <input type="password" id="login-password" autocomplete="current-password" required autofocus>
       </label>
@@ -22,57 +35,112 @@
 
   <div id="app" hidden>
     <header class="topbar">
-      <div class="brand">wgforward</div>
-      <div id="agent-pill" class="pill">…</div>
+      <a class="brand" href="#status"><img class="logo" src="icon.png" alt="">Kumodo</a>
+      <div id="overall-pill" class="pill">…</div>
+      <div id="top-stats" class="top-stats"></div>
       <div class="spacer"></div>
-      <button id="logout" class="ghost">Sign out</button>
+      <button id="logout" class="ghost icon-btn" title="Sign out"><svg class="ic"><use href="#i-logout"/></svg><span>Sign out</span></button>
     </header>
 
-    <main>
-      <section class="card" id="agent-card">
-        <div class="agent-grid" id="agent-info"></div>
-        <p id="agent-error" class="error" hidden></p>
-      </section>
+    <div class="layout">
+      <main>
+        <!-- ===== Status ===== -->
+        <section class="view" data-view="status">
+          <div class="view-head"><h2>Status</h2><span id="status-updated" class="muted small"></span></div>
 
-      <section class="card">
-        <div class="section-head">
-          <h2>Port forwards</h2>
-          <button id="add-rule" class="primary">+ Add forward</button>
-        </div>
-        <div class="table-wrap">
-          <table id="rules-table">
-            <thead>
-              <tr>
-                <th>Name</th><th>Public</th><th></th><th>Home target</th><th>Status</th><th>Traffic</th><th></th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p id="rules-empty" class="empty" hidden>No forwards yet. Add one, or pick a device below and choose “Forward”.</p>
-      </section>
-
-      <section class="card">
-        <div class="section-head">
-          <h2>Home devices</h2>
-          <div class="actions">
-            <input id="device-filter" type="search" placeholder="Filter…">
-            <label class="check"><input type="checkbox" id="show-offline"> offline</label>
-            <button id="scan" class="secondary">Scan network</button>
+          <div class="card">
+            <div id="diagram" class="diagram"></div>
           </div>
-        </div>
-        <p id="devices-error" class="error" hidden></p>
-        <div class="table-wrap">
-          <table id="devices-table">
-            <thead>
-              <tr><th></th><th>Name</th><th>IP</th><th>Hostname</th><th>MAC</th><th>Forwards</th><th></th></tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <p id="devices-empty" class="empty" hidden>No devices found.</p>
-      </section>
-    </main>
+
+          <div class="card">
+            <h3>Health</h3>
+            <ul id="issues" class="issues"></ul>
+          </div>
+
+          <div class="card">
+            <h3>Statistics</h3>
+            <div id="stats-grid" class="stats-grid"></div>
+          </div>
+        </section>
+
+        <!-- ===== Devices ===== -->
+        <section class="view" data-view="devices">
+          <div class="view-head">
+            <h2>Devices</h2>
+            <div class="actions">
+              <input id="device-filter" type="search" placeholder="Filter…">
+              <label class="check"><input type="checkbox" id="show-offline"> Show offline</label>
+              <button id="scan" class="secondary">Scan network</button>
+            </div>
+          </div>
+          <div class="card">
+            <p id="devices-error" class="error" hidden></p>
+            <div class="table-wrap">
+              <table id="devices-table">
+                <thead>
+                  <tr><th></th><th>Name</th><th>IP</th><th>Hostname</th><th>MAC</th><th>Open ports</th><th></th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <p id="devices-empty" class="empty" hidden>No devices found.</p>
+            <p class="muted small foot-note">Common ports are checked on every network scan (every 5 minutes). Use <em>Full scan</em> on a device to check all 65 535 ports.</p>
+          </div>
+        </section>
+
+        <!-- ===== Port forwards ===== -->
+        <section class="view" data-view="forwards">
+          <div class="view-head">
+            <h2>Port forwards</h2>
+            <button id="add-rule" class="primary">+ Add forward</button>
+          </div>
+          <div class="card">
+            <div class="table-wrap">
+              <table id="rules-table">
+                <thead>
+                  <tr><th>Name</th><th>Public</th><th></th><th>Home target</th><th>Status</th><th>Traffic</th><th></th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+            <p id="rules-empty" class="empty" hidden>No forwards yet. Add one, or open a device's ports on the Devices tab.</p>
+          </div>
+        </section>
+
+        <!-- ===== About ===== -->
+        <section class="view" data-view="about">
+          <div class="view-head"><h2>About</h2></div>
+          <div class="card about-hero">
+            <img class="logo big" src="icon.png" alt="Kumodo logo">
+            <div>
+              <h3>Kumodo <span id="about-version" class="tag"></span></h3>
+              <p><strong>Kumo</strong> (雲, cloud) + <strong>To/Do</strong> (戸, door): a door through the cloud to your home network.</p>
+              <p class="muted">Your home server keeps a WireGuard tunnel open to the VPS. Kumodo listens on public ports on the VPS and forwards each connection through the tunnel to the home agent, which hands it to the right device on your LAN. It works behind CGNAT, and no router configuration is needed.</p>
+            </div>
+          </div>
+          <div class="card">
+            <h3>How traffic flows</h3>
+            <ol class="flow">
+              <li>A client connects to <span class="mono">VPS:public port</span>.</li>
+              <li>The VPS service sends it over WireGuard to a tunnel port on the home agent.</li>
+              <li>The home agent connects to <span class="mono">device IP:port</span> on your LAN and relays the data.</li>
+            </ol>
+            <p class="muted small">LAN devices see connections as coming from the home server, not from the original client.</p>
+          </div>
+          <div class="card">
+            <h3>Configuration</h3>
+            <dl id="about-config" class="kv"></dl>
+          </div>
+        </section>
+      </main>
+
+      <nav class="sidebar" aria-label="Sections">
+        <a href="#status" data-tab="status"><svg class="ic"><use href="#i-status"/></svg><span>Status</span><span id="nav-status-dot" class="nav-dot"></span></a>
+        <a href="#devices" data-tab="devices"><svg class="ic"><use href="#i-devices"/></svg><span>Devices</span><span id="nav-devices-count" class="nav-count"></span></a>
+        <a href="#forwards" data-tab="forwards"><svg class="ic"><use href="#i-forwards"/></svg><span>Port forwards</span><span id="nav-forwards-count" class="nav-count"></span></a>
+        <a href="#about" data-tab="about"><svg class="ic"><use href="#i-about"/></svg><span>About</span></a>
+      </nav>
+    </div>
   </div>
 
   <dialog id="rule-dialog">

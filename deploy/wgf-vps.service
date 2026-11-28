@@ -1,8 +1,11 @@
 [Unit]
 Description=wgforward VPS service (public port forwards + portal)
-After=network-online.target wg-quick@wg0.service
+# WireGuard may come from wg-quick or from a container (e.g. wg-easy with
+# network_mode: host), so it is ordered after both but required by neither.
+# Until wg0 has 10.8.0.1 the bind fails and systemd retries (Restart=always).
+After=network-online.target wg-quick@wg0.service docker.service
 Wants=network-online.target
-Requires=wg-quick@wg0.service
+StartLimitIntervalSec=0
 
 [Service]
 EnvironmentFile=/etc/wgforward/vps.env

@@ -54,6 +54,18 @@ type Device struct {
 	Online   bool      `json:"online"`
 	Self     bool      `json:"self,omitempty"`
 	LastSeen time.Time `json:"last_seen"`
+
+	// Open TCP ports found by the agent's port scans.
+	Ports        []int     `json:"ports,omitempty"`
+	PortsScanned time.Time `json:"ports_scanned"` // last scan of any kind
+	FullScan     time.Time `json:"full_scan"`     // last full 1-65535 scan
+}
+
+// PortScanRequest asks the agent to scan one device. Full scans all 65535
+// ports; otherwise only the common ports are probed.
+type PortScanRequest struct {
+	IP   string `json:"ip"`
+	Full bool   `json:"full"`
 }
 
 type AgentStatus struct {

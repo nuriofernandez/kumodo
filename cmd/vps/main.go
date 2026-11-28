@@ -83,7 +83,12 @@ func main() {
 		log.Fatal(err)
 	}
 
+	hostname, _ := os.Hostname()
 	s := &Server{
+		listen:     *listen,
+		agentURL:   *agentURL,
+		hostname:   hostname,
+		started:    time.Now(),
 		password:   *password,
 		bind:       *bind,
 		publicHost: *publicHost,

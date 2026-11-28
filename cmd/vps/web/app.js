@@ -1,8 +1,9 @@
 "use strict";
 
 const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-// h("tag.class", {attrs}, ...children) — tiny DOM builder; strings become text nodes (no HTML injection).
+// h("tag.class", {attrs}, ...children): a tiny DOM builder. Strings become text nodes, so there is no HTML injection.
 function h(tag, attrs, ...children) {
   const [name, ...classes] = tag.split(".");
   const el = document.createElement(name);
@@ -10,7 +11,7 @@ function h(tag, attrs, ...children) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "class") el.className += " " + v;
+    else if (k === "class") { if (v) el.className = (el.className + " " + v).trim(); }
     else if (v === true) el.setAttribute(k, "");
     else el.setAttribute(k, v);
   }
@@ -21,7 +22,25 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
-const state = { data: null, devices: [], devicesError: "" };
+const SVGNS = "http://www.w3.org/2000/svg";
+function icon(name, cls = "ic") {
+  const s = document.createElementNS(SVGNS, "svg");
+  s.setAttribute("class", cls);
+  s.setAttribute("aria-hidden", "true");
+  const u = document.createElementNS(SVGNS, "use");
+  u.setAttribute("href", "#i-" + name);
+  s.append(u);
+  return s;
+}
+
+const state = {
+  data: null,
+  devices: [],
+  devicesError: "",
+  expanded: new Set(),   // device IPs whose port list is open
+  scanning: new Set(),   // device IPs with a port scan in flight
+  highlight: null,       // rule id to flash on the forwards tab
+};
 
 class AuthError extends Error {}
 
@@ -51,6 +70,8 @@ function toast(msg, bad = false) {
   toast._t = setTimeout(() => (t.hidden = true), 3200);
 }
 
+// ---------- formatting ----------
+
 function fmtBytes(n) {
   if (!n) return "0 B";
   const u = ["B", "KB", "MB", "GB", "TB"];
@@ -58,8 +79,10 @@ function fmtBytes(n) {
   return (n / 1024 ** i).toFixed(i ? 1 : 0) + " " + u[i];
 }
 
+const isZeroTime = (iso) => !iso || iso.startsWith("0001");
+
 function fmtAgo(iso) {
-  if (!iso || iso.startsWith("0001")) return "never";
+  if (isZeroTime(iso)) return "never";
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 60) return Math.round(s) + "s ago";
   if (s < 3600) return Math.round(s / 60) + "m ago";
@@ -68,15 +91,74 @@ function fmtAgo(iso) {
 }
 
 function fmtUptime(iso) {
-  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (isZeroTime(iso)) return "—";
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   const d = Math.floor(s / 86400), hh = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${hh}h` : hh ? `${hh}h ${m}m` : `${m}m`;
 }
 
 const protoLabel = { tcp: "TCP", udp: "UDP", both: "TCP+UDP" };
 
+const serviceNames = {
+  21: "FTP", 22: "SSH", 23: "Telnet", 25: "SMTP", 53: "DNS", 80: "HTTP", 81: "HTTP", 88: "Kerberos",
+  110: "POP3", 139: "NetBIOS", 143: "IMAP", 443: "HTTPS", 445: "SMB", 548: "AFP", 554: "RTSP", 631: "IPP",
+  853: "DNS over TLS", 873: "rsync", 1194: "OpenVPN", 1433: "MS SQL", 1883: "MQTT", 2049: "NFS",
+  2375: "Docker", 2376: "Docker TLS", 3000: "Web app", 3001: "Web app", 3306: "MySQL", 3389: "RDP",
+  4443: "HTTPS alt", 5000: "Web app", 5001: "Web app", 5055: "Overseerr", 5432: "PostgreSQL", 5900: "VNC",
+  6379: "Redis", 6443: "Kubernetes", 7878: "Radarr", 8000: "HTTP alt", 8001: "HTTP alt", 8008: "HTTP alt",
+  8080: "HTTP alt", 8081: "HTTP alt", 8082: "HTTP alt", 8083: "HTTP alt", 8085: "HTTP alt", 8086: "InfluxDB",
+  8088: "HTTP alt", 8089: "HTTP alt", 8090: "HTTP alt", 8095: "HTTP alt", 8096: "Jellyfin", 8123: "Home Assistant",
+  8200: "Vault", 8443: "HTTPS alt", 8444: "HTTPS alt", 8448: "Matrix", 8686: "Lidarr", 8787: "Readarr",
+  8880: "HTTP alt", 8888: "HTTP alt", 8920: "Jellyfin HTTPS", 8989: "Sonarr", 9000: "Portainer",
+  9001: "HTTP alt", 9090: "Prometheus", 9091: "Transmission", 9100: "Node exporter", 9443: "Portainer HTTPS",
+  10000: "Webmin", 11434: "Ollama", 19999: "Netdata", 25565: "Minecraft", 27017: "MongoDB", 32400: "Plex",
+  51413: "BitTorrent",
+};
+
 function deviceByIP(ip) { return state.devices.find((d) => d.ip === ip); }
-function deviceLabel(d) { return d ? d.name || d.hostname || (d.self ? "this server" : "") : ""; }
+function deviceLabel(d) { return d ? d.name || d.hostname || (d.self ? "home server" : "") : ""; }
+const rules = () => (state.data ? state.data.rules : []);
+
+// ---------- derived status ----------
+
+function totals() {
+  const t = { active: 0, total: 0, in: 0, out: 0, enabled: 0, listening: 0 };
+  for (const r of rules()) {
+    if (!r.enabled) continue;
+    t.enabled++;
+    if (r.vps && !r.vps.error) t.listening++;
+    const s = r.vps && r.vps.stats;
+    if (s) { t.active += s.active; t.total += s.total; t.in += s.bytes_in; t.out += s.bytes_out; }
+  }
+  return t;
+}
+
+function issues() {
+  const d = state.data;
+  if (!d) return [];
+  const out = [];
+  if (!d.agent.online) {
+    out.push({ level: "bad", text: "Home agent unreachable", detail: d.agent.error || "no response yet" });
+  }
+  for (const r of rules()) {
+    if (!r.enabled) continue;
+    if (r.vps && r.vps.error) out.push({ level: "bad", text: `“${r.name}”: public port ${r.public_port} is not listening on the VPS`, detail: r.vps.error, rule: r.id });
+    if (d.agent.online && r.home && r.home.error) out.push({ level: "bad", text: `“${r.name}”: the home agent rejected this forward`, detail: r.home.error, rule: r.id });
+    const dev = deviceByIP(r.target_ip);
+    if (dev && !dev.online && d.agent.online) out.push({ level: "warn", text: `“${r.name}”: target ${r.target_ip} (${deviceLabel(dev) || "device"}) looks offline`, rule: r.id });
+  }
+  if (state.devicesError) out.push({ level: "warn", text: "Device list is cached", detail: state.devicesError });
+  return out;
+}
+
+function overall() {
+  const d = state.data;
+  if (!d) return { cls: "", text: "…" };
+  if (!d.agent.online) return { cls: "bad", text: "Agent offline" };
+  const list = issues();
+  if (list.some((i) => i.level === "bad")) return { cls: "warn", text: "Degraded" };
+  return { cls: "ok", text: "Operational" };
+}
 
 // ---------- login ----------
 
@@ -110,6 +192,30 @@ $("#logout").addEventListener("click", async () => {
   showLogin();
 });
 
+// ---------- navigation ----------
+
+const VIEWS = ["status", "devices", "forwards", "about"];
+
+function currentView() {
+  const v = location.hash.slice(1);
+  return VIEWS.includes(v) ? v : "status";
+}
+
+function showView() {
+  const v = currentView();
+  $$(".view").forEach((el) => (el.hidden = el.dataset.view !== v));
+  $$(".sidebar a").forEach((a) => a.classList.toggle("active", a.dataset.tab === v));
+  document.title = (v === "status" ? "" : $(`.sidebar a[data-tab="${v}"] span`).textContent + " · ") + "Kumodo";
+}
+
+function go(view) {
+  if (location.hash !== "#" + view) location.hash = view;
+  else showView();
+  window.scrollTo(0, 0);
+}
+
+window.addEventListener("hashchange", () => { showView(); renderAll(); });
+
 // ---------- data loading ----------
 
 let pollTimer = null, devTimer = null;
@@ -123,8 +229,8 @@ function stopPolling() {
 async function loadState() {
   try {
     state.data = await api("GET", "/api/state");
-    renderAgent();
-    renderRules();
+    state.updated = Date.now();
+    renderAll();
   } catch (e) {
     if (!(e instanceof AuthError)) toast("Failed to load state: " + e.message, true);
   }
@@ -137,8 +243,7 @@ async function loadDevices(scan = false) {
     const r = await api("GET", "/api/devices" + (scan ? "?scan=1" : ""));
     state.devices = r.devices || [];
     state.devicesError = r.error || "";
-    renderDevices();
-    renderRules();
+    renderAll();
     if (scan && !r.error) toast(`Scan complete: ${state.devices.filter((d) => d.online).length} devices online`);
   } catch (e) {
     if (!(e instanceof AuthError)) toast("Failed to load devices: " + e.message, true);
@@ -150,6 +255,7 @@ async function loadDevices(scan = false) {
 async function start() {
   $("#login").hidden = true;
   $("#app").hidden = false;
+  showView();
   await Promise.all([loadState(), loadDevices()]);
   stopPolling();
   pollTimer = setInterval(loadState, 4000);
@@ -158,27 +264,115 @@ async function start() {
 
 // ---------- rendering ----------
 
-function renderAgent() {
-  const a = state.data.agent;
-  const st = a.status;
-  const pill = $("#agent-pill");
-  pill.className = "pill " + (a.online ? "ok" : "bad");
-  pill.textContent = a.online ? "Home agent online" : "Home agent offline";
-
-  const item = (label, value) => h("div", null, h("span", null, label), h("strong", null, value));
-  const info = $("#agent-info");
-  info.replaceChildren(
-    item("Home server", st ? `${st.hostname} (v${st.version})` : "—"),
-    item("Agent uptime", st ? fmtUptime(st.started) : "—"),
-    item("LAN subnets", st && st.subnets ? st.subnets.join(", ") : "—"),
-    item("Last sync", fmtAgo(a.last_sync)),
-    item("Last LAN scan", st ? fmtAgo(st.last_scan) : "—"),
-    item("Public address", state.data.public_host || "VPS public IP"),
-  );
-  const err = $("#agent-error");
-  err.hidden = !a.error;
-  err.textContent = a.error ? "Cannot reach home agent: " + a.error : "";
+function renderAll() {
+  if (!state.data) return;
+  renderChrome();
+  const v = currentView();
+  if (v === "status") renderStatus();
+  if (v === "devices") renderDevices();
+  if (v === "forwards") renderRules();
+  if (v === "about") renderAbout();
+  renderDeviceOptions();
 }
+
+function renderChrome() {
+  const d = state.data;
+  const o = overall();
+  const pill = $("#overall-pill");
+  pill.className = "pill " + o.cls;
+  pill.textContent = o.text;
+
+  const t = totals();
+  const st = d.agent.status;
+  const stat = (label, value, title) => h("span.top-stat", { title }, h("span", null, label), h("strong", null, value));
+  $("#top-stats").replaceChildren(
+    stat("VPS up", fmtUptime(d.vps && d.vps.started), "VPS service uptime"),
+    stat("Agent up", d.agent.online && st ? fmtUptime(st.started) : "—", "Home agent uptime"),
+    stat("Forwards", `${t.listening}/${rules().length}`, "Listening / total forwards"),
+    stat("Connections", String(t.active), "Open connections right now"),
+    stat("Traffic", `↓${fmtBytes(t.in)} ↑${fmtBytes(t.out)}`, "Since the VPS service started"),
+  );
+
+  $("#nav-status-dot").className = "nav-dot " + o.cls;
+  const online = state.devices.filter((x) => x.online).length;
+  $("#nav-devices-count").textContent = online || "";
+  $("#nav-forwards-count").textContent = rules().length || "";
+}
+
+// --- status ---
+
+function node(cls, iconName, title, sub, detail, badge) {
+  return h("div.node", { class: cls },
+    h("div.node-icon", null, icon(iconName)),
+    h("strong", null, title),
+    h("span.node-sub", null, sub),
+    detail ? h("span.node-detail", null, detail) : null,
+    badge ? h("span.node-badge", null, badge) : null);
+}
+
+function link(cls, label) {
+  return h("div.link", { class: cls },
+    h("span.link-line", null, cls === "bad" ? h("span.link-x", null, "✕") : null),
+    h("span.link-label", null, label));
+}
+
+function renderStatus() {
+  const d = state.data;
+  const a = d.agent;
+  const st = a.status;
+  const t = totals();
+  const list = issues();
+  const vpsBad = rules().some((r) => r.enabled && r.vps && r.vps.error);
+  const homeBad = rules().some((r) => r.enabled && r.home && r.home.error);
+  const devOnline = state.devices.filter((x) => x.online).length;
+  const tunnel = a.online ? "ok" : "bad";
+
+  $("#diagram").replaceChildren(
+    node(a.online ? (homeBad ? "warn" : "ok") : "bad", "home", "Home agent",
+      st ? st.hostname : "unknown",
+      a.online ? `${devOnline} LAN device${devOnline === 1 ? "" : "s"} online` : null,
+      a.online ? (homeBad ? "Warning" : "Online") : "Offline"),
+    link(tunnel, "WireGuard"),
+    node(tunnel, "globe", "Internet", "encrypted tunnel", null, null),
+    link(tunnel, a.online ? "synced " + fmtAgo(a.last_sync) : "no connection"),
+    node(vpsBad ? "warn" : "ok", "server", "VPS",
+      d.public_host || (d.vps && d.vps.hostname) || "this server", null, vpsBad ? "Warning" : "Online"),
+    link(t.enabled === 0 ? "idle" : vpsBad ? "warn" : "ok",
+      t.enabled === 0 ? "no forwards" : `${t.listening} public port${t.listening === 1 ? "" : "s"}`),
+    node(t.enabled === 0 ? "idle" : "ok", "globe", "Internet", "public clients",
+      `${t.active} active connection${t.active === 1 ? "" : "s"}`, null),
+  );
+
+  const ul = $("#issues");
+  if (!list.length) {
+    ul.replaceChildren(h("li.issue.ok", null, h("span.dot.on"), h("div", null, h("strong", null, "All systems operational"),
+      h("span.sub", null, `${t.listening} forward${t.listening === 1 ? "" : "s"} listening, home agent connected.`))));
+  } else {
+    ul.replaceChildren(...list.map((i) => h("li.issue", { class: i.level },
+      h("span.dot", { class: i.level }),
+      h("div", null, h("strong", null, i.text), i.detail ? h("span.sub.mono", null, i.detail) : null),
+      i.rule ? h("a.small", { href: "#forwards", onclick: (e) => { e.preventDefault(); showRule(i.rule); } }, "View forward →") : null)));
+  }
+
+  const item = (label, value) => h("div.stat", null, h("span", null, label), h("strong", null, value));
+  $("#stats-grid").replaceChildren(
+    item("VPS uptime", fmtUptime(d.vps && d.vps.started)),
+    item("Agent uptime", a.online && st ? fmtUptime(st.started) : "—"),
+    item("Home server", st ? `${st.hostname} (v${st.version})` : "—"),
+    item("Last sync", fmtAgo(a.last_sync)),
+    item("Forwards listening", `${t.listening} of ${rules().length}`),
+    item("Open connections", String(t.active)),
+    item("Total connections", String(t.total)),
+    item("Traffic in / out", `${fmtBytes(t.in)} / ${fmtBytes(t.out)}`),
+    item("Devices online", `${devOnline} of ${state.devices.length}`),
+    item("Last LAN scan", st ? fmtAgo(st.last_scan) : "—"),
+    item("LAN subnets", st && st.subnets ? st.subnets.join(", ") : "—"),
+    item("Public address", d.public_host || "VPS public IP"),
+  );
+  $("#status-updated").textContent = "Updated " + new Date(state.updated).toLocaleTimeString();
+}
+
+// --- forwards ---
 
 function ruleStatus(r) {
   if (!r.enabled) return h("span.status-off", null, "Disabled");
@@ -186,24 +380,22 @@ function ruleStatus(r) {
   if (!state.data.agent.online) return h("span.status-bad", null, "Home agent offline");
   if (r.home && r.home.error) return h("span.status-bad", { title: r.home.error }, "Home: " + r.home.error);
   if (!r.home) return h("span.status-off", null, "Syncing…");
-  const active = r.vps ? r.vps.stats.active : 0;
-  return h("span.status-ok", null, "Active", h("span.sub", null, `${active} open · ${r.vps ? r.vps.stats.total : 0} total`));
+  const s = r.vps ? r.vps.stats : { active: 0, total: 0 };
+  return h("span.status-ok", null, "Active", h("span.sub", null, `${s.active} open · ${s.total} total`));
 }
 
 function renderRules() {
-  if (!state.data) return;
-  const rules = state.data.rules;
+  const list = rules();
   const host = state.data.public_host;
-  const tbody = $("#rules-table tbody");
-  tbody.replaceChildren(...rules.map((r) => {
+  $("#rules-table tbody").replaceChildren(...list.map((r) => {
     const dev = deviceByIP(r.target_ip);
     const toggle = h("label.switch", { title: r.enabled ? "Disable" : "Enable" },
       h("input", { type: "checkbox", checked: r.enabled, onchange: (e) => toggleRule(r, e.target.checked) }),
       h("span"));
     const stats = r.vps ? r.vps.stats : null;
-    return h("tr", { class: r.enabled ? "" : "disabled" },
+    return h("tr", { id: "rule-" + r.id, class: [r.enabled ? "" : "disabled", state.highlight === r.id ? "flash" : ""].join(" ").trim() },
       h("td", null, r.name, h("span.sub", null, protoLabel[r.proto])),
-      h("td", null, h("span.mono", null, (host ? host : "") + ":" + r.public_port)),
+      h("td", null, h("span.mono", null, (host || "") + ":" + r.public_port)),
       h("td.arrow", null, "→"),
       h("td", null, h("span.mono", null, `${r.target_ip}:${r.target_port}`),
         deviceLabel(dev) ? h("span.sub", null, deviceLabel(dev)) : null),
@@ -215,13 +407,65 @@ function renderRules() {
         h("button.small.ghost.danger", { onclick: () => deleteRule(r) }, "Delete"))),
     );
   }));
-  $("#rules-empty").hidden = rules.length > 0;
+  $("#rules-empty").hidden = list.length > 0;
+}
+
+// Jump to the forwards tab and flash one rule.
+function showRule(id) {
+  state.highlight = id;
+  go("forwards");
+  renderAll();
+  const row = document.getElementById("rule-" + id);
+  if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+  clearTimeout(showRule._t);
+  showRule._t = setTimeout(() => { state.highlight = null; if (currentView() === "forwards") renderRules(); }, 2200);
+}
+
+// Jump to the forwards tab with the add dialog prefilled.
+function forwardPort(ip, port) {
+  go("forwards");
+  renderAll();
+  openRule(null, ip, port);
+}
+
+// --- devices ---
+
+function portsCell(d) {
+  const n = (d.ports || []).length;
+  if (state.scanning.has(d.ip)) return h("span.muted.small", null, "Scanning…");
+  if (isZeroTime(d.ports_scanned)) return h("span.muted", null, "—");
+  if (!n) return h("span.muted.small", null, "none found");
+  const open = state.expanded.has(d.ip);
+  return h("button.small.ports-toggle", {
+    "aria-expanded": open ? "true" : "false",
+    onclick: () => { open ? state.expanded.delete(d.ip) : state.expanded.add(d.ip); renderDevices(); },
+  }, `${n} port${n === 1 ? "" : "s"}`, h("span.chev", null, open ? "▴" : "▾"));
+}
+
+function portsRow(d) {
+  const fw = rules().filter((r) => r.target_ip === d.ip);
+  const chips = (d.ports || []).map((p) => {
+    const used = fw.filter((r) => r.target_port === p);
+    return h("li.port", null,
+      h("span.port-num.mono", null, p),
+      h("span.port-name", null, serviceNames[p] || ""),
+      used.length
+        ? used.map((r) => h("a.port-link.linked", { href: "#forwards", onclick: (e) => { e.preventDefault(); showRule(r.id); } },
+            `Forwarded on :${r.public_port} →`))
+        : h("a.port-link", { href: "#forwards", onclick: (e) => { e.preventDefault(); forwardPort(d.ip, p); } }, "Forward this port →"));
+  });
+  const scanned = d.full_scan && !isZeroTime(d.full_scan)
+    ? `Full scan ${fmtAgo(d.full_scan)} · last checked ${fmtAgo(d.ports_scanned)}`
+    : `Common ports checked ${fmtAgo(d.ports_scanned)}`;
+  return h("tr.ports-row", null, h("td", { colspan: "7" },
+    h("ul.ports", null, chips),
+    h("p.muted.small", null, scanned)));
 }
 
 function renderDevices() {
   const filter = $("#device-filter").value.trim().toLowerCase();
   const showOffline = $("#show-offline").checked;
-  const rules = state.data ? state.data.rules : [];
+  const allRules = rules();
   const list = state.devices.filter((d) => {
     if (!showOffline && !d.online && !d.saved) return false;
     if (!filter) return true;
@@ -230,33 +474,76 @@ function renderDevices() {
 
   const err = $("#devices-error");
   err.hidden = !state.devicesError;
-  err.textContent = state.devicesError ? "Showing cached list — " + state.devicesError : "";
+  err.textContent = state.devicesError ? "Showing cached list: " + state.devicesError : "";
 
-  $("#devices-table tbody").replaceChildren(...list.map((d) => {
-    const fw = rules.filter((r) => r.target_ip === d.ip);
-    return h("tr", null,
+  const rows = [];
+  for (const d of list) {
+    const fwCount = allRules.filter((r) => r.target_ip === d.ip).length;
+    rows.push(h("tr", { class: state.expanded.has(d.ip) ? "expanded" : "" },
       h("td", null, h("span.dot", { class: d.online ? "on" : "", title: d.online ? "online" : "offline" })),
       h("td", null, d.name || h("span.muted", null, "—"),
         d.self ? h("span.tag", null, "agent") : null,
+        fwCount ? h("span.tag.accent", { title: "Port forwards to this device" }, `${fwCount} forward${fwCount === 1 ? "" : "s"}`) : null,
         d.notes ? h("span.sub", null, d.notes) : null),
       h("td", null, h("span.mono", null, d.ip)),
       h("td", null, d.hostname || h("span.muted", null, "—")),
       h("td", null, h("span.mono.small", null, d.mac || "—")),
-      h("td", null, fw.length ? fw.map((r) => h("span.tag", { title: r.name }, `:${r.public_port}→${r.target_port}`)) : h("span.muted", null, "—")),
+      h("td", null, portsCell(d)),
       h("td.right", null, h("span.actions-cell", null,
-        h("button.small.secondary", { onclick: () => openRule(null, d.ip) }, "Forward"),
+        h("button.small.ghost", { onclick: () => scanPorts(d), disabled: state.scanning.has(d.ip) || !d.online, title: "Scan all 65 535 TCP ports" }, "Full scan"),
         h("button.small.ghost", { onclick: () => openDevice(d) }, "Rename"))),
-    );
-  }));
+    ));
+    if (state.expanded.has(d.ip) && (d.ports || []).length) rows.push(portsRow(d));
+  }
+  $("#devices-table tbody").replaceChildren(...rows);
   $("#devices-empty").hidden = list.length > 0;
+}
 
+function renderDeviceOptions() {
   $("#device-options").replaceChildren(...state.devices.map((d) =>
     h("option", { value: d.ip }, deviceLabel(d) || d.mac || "")));
+}
+
+async function scanPorts(d) {
+  state.scanning.add(d.ip);
+  renderDevices();
+  toast(`Scanning all ports on ${d.ip}, this can take up to a minute…`);
+  try {
+    const res = await api("POST", "/api/devices/" + encodeURIComponent(d.ip) + "/scan", { full: true });
+    const n = (res.ports || []).length;
+    toast(`${d.ip}: ${n} open port${n === 1 ? "" : "s"}`);
+    if (n) state.expanded.add(d.ip);
+    await loadDevices();
+  } catch (ex) {
+    if (!(ex instanceof AuthError)) toast("Port scan failed: " + ex.message, true);
+  } finally {
+    state.scanning.delete(d.ip);
+    renderDevices();
+  }
 }
 
 $("#device-filter").addEventListener("input", renderDevices);
 $("#show-offline").addEventListener("change", renderDevices);
 $("#scan").addEventListener("click", () => loadDevices(true));
+
+// --- about ---
+
+function renderAbout() {
+  const d = state.data;
+  const st = d.agent.status;
+  $("#about-version").textContent = "v" + d.version;
+  const kv = (k, v) => [h("dt", null, k), h("dd", null, v)];
+  $("#about-config").replaceChildren(...[
+    kv("Public address", d.public_host || "not set (WGF_PUBLIC_HOST)"),
+    kv("Portal", h("span.mono", null, d.vps ? d.vps.listen : "—")),
+    kv("Home agent API", h("span.mono", null, d.vps ? d.vps.agent : "—")),
+    kv("Tunnel ports", h("span.mono", null, d.tunnel_range.join("–"))),
+    kv("Reserved public ports", h("span.mono", null, d.reserved.join(", "))),
+    kv("LAN subnets", st && st.subnets ? h("span.mono", null, st.subnets.join(", ")) : "—"),
+    kv("VPS host", d.vps ? d.vps.hostname : "—"),
+    kv("Home host", st ? `${st.hostname} (agent v${st.version})` : "—"),
+  ].flat());
+}
 
 // ---------- rule actions ----------
 
@@ -264,7 +551,15 @@ let editingRule = null;
 const ruleDialog = $("#rule-dialog");
 const ruleForm = $("#rule-form");
 
-function openRule(rule, presetIP) {
+function suggestPublicPort(port) {
+  const d = state.data;
+  if (!d || !port) return "";
+  const [lo, hi] = d.tunnel_range;
+  const taken = (p) => d.reserved.includes(p) || (p >= lo && p <= hi) || rules().some((r) => r.public_port === p);
+  return taken(port) ? "" : port;
+}
+
+function openRule(rule, presetIP, presetPort) {
   editingRule = rule;
   ruleForm.reset();
   $("#rule-title").textContent = rule ? "Edit forward" : "Add forward";
@@ -281,21 +576,29 @@ function openRule(rule, presetIP) {
   } else if (presetIP) {
     f.target_ip.value = presetIP;
     const d = deviceByIP(presetIP);
-    if (d && (d.name || d.hostname)) f.name.value = d.name || d.hostname;
+    const base = d ? d.name || d.hostname : "";
+    const svc = presetPort ? serviceNames[presetPort] : "";
+    f.name.value = [base, svc].filter(Boolean).join(" ");
+    if (presetPort) {
+      f.target_port.value = presetPort;
+      f.public_port.value = suggestPublicPort(presetPort);
+    }
   }
-  const reserved = state.data ? state.data.reserved.join(", ") : "";
-  const tr = state.data ? state.data.tunnel_range : null;
-  $("#rule-hint").textContent =
-    `Reserved public ports: ${reserved}. Ports ${tr ? tr[0] + "-" + tr[1] : ""} are used internally for tunnels. ` +
-    `Remember to open the public port in the VPS firewall.`;
+  const d = state.data;
+  $("#rule-hint").textContent = d
+    ? `Reserved public ports: ${d.reserved.join(", ")}. Ports ${d.tunnel_range.join("-")} are used internally for tunnels. ` +
+      `Remember to open the public port in the VPS firewall.`
+    : "";
   ruleDialog.showModal();
-  (rule || presetIP ? f.public_port : f.name).focus();
+  (rule || presetPort ? f.public_port : presetIP ? f.target_port : f.name).focus();
 }
 
-// Mirror device port into public port when it's still empty (common case).
+$("#add-rule").addEventListener("click", () => openRule(null));
+
+// Copy the device port into the public port while the public port is still empty (the usual case).
 ruleForm.elements.target_port.addEventListener("change", (e) => {
   const pub = ruleForm.elements.public_port;
-  if (!pub.value) pub.value = e.target.value;
+  if (!pub.value) pub.value = suggestPublicPort(Number(e.target.value));
 });
 
 $("#rule-cancel").addEventListener("click", () => ruleDialog.close());
@@ -314,11 +617,13 @@ ruleForm.addEventListener("submit", async (e) => {
   const err = $("#rule-error");
   err.hidden = true;
   try {
-    if (editingRule) await api("PUT", "/api/rules/" + editingRule.id, body);
-    else await api("POST", "/api/rules", body);
+    const saved = editingRule
+      ? await api("PUT", "/api/rules/" + editingRule.id, body)
+      : await api("POST", "/api/rules", body);
     ruleDialog.close();
     toast("Saved");
     await loadState();
+    if (saved && saved.id) showRule(saved.id);
     setTimeout(loadState, 1200); // pick up sync results
   } catch (ex) {
     if (ex instanceof AuthError) return;

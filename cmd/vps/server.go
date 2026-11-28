@@ -31,6 +31,10 @@ type Server struct {
 	reserved   map[int]bool
 	tunLo      int
 	tunHi      int
+	listen     string
+	agentURL   string
+	hostname   string
+	started    time.Time
 
 	store *Store
 	agent *AgentClient
@@ -125,6 +129,7 @@ func (s *Server) routes(static fs.FS) http.Handler {
 	api.HandleFunc("GET /api/devices", s.handleDevices)
 	api.HandleFunc("PUT /api/devices/{ip}", s.handleSaveDevice)
 	api.HandleFunc("DELETE /api/devices/{ip}", s.handleDeleteDevice)
+	api.HandleFunc("POST /api/devices/{ip}/scan", s.handleScanPorts)
 	api.HandleFunc("POST /api/rules", s.handleSaveRule)
 	api.HandleFunc("PUT /api/rules/{id}", s.handleSaveRule)
 	api.HandleFunc("DELETE /api/rules/{id}", s.handleDeleteRule)
@@ -291,6 +296,12 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"reserved":     reserved,
 		"tunnel_range": []int{s.tunLo, s.tunHi},
 		"version":      shared.Version,
+		"vps": map[string]any{
+			"hostname": s.hostname,
+			"started":  s.started,
+			"listen":   s.listen,
+			"agent":    s.agentURL,
+		},
 	})
 }
 
@@ -348,6 +359,26 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		resp["error"] = err.Error()
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleScanPorts(w http.ResponseWriter, r *http.Request) {
+	var req shared.PortScanRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	req.IP = r.PathValue("ip")
+	timeout := 30 * time.Second
+	if req.Full {
+		timeout = 110 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
+	d, err := s.agent.ScanPorts(ctx, req)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 func (s *Server) handleSaveDevice(w http.ResponseWriter, r *http.Request) {

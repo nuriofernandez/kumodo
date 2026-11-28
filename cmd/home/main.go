@@ -50,6 +50,8 @@ type agent struct {
 	devices  map[string]*shared.Device
 	lastScan time.Time
 	scanMu   sync.Mutex
+
+	portScanMu sync.Mutex // one on-demand port scan at a time
 }
 
 func main() {
@@ -134,6 +136,7 @@ func main() {
 	mux.HandleFunc("PUT /api/routes", a.handleRoutes)
 	mux.HandleFunc("GET /api/devices", a.handleDevices)
 	mux.HandleFunc("POST /api/probe", a.handleProbe)
+	mux.HandleFunc("POST /api/portscan", a.handlePortScan)
 
 	srv := &http.Server{Addr: *listen, Handler: a.auth(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -384,6 +387,143 @@ func (a *agent) refreshDevices(ctx context.Context, sweep bool) {
 		}
 		wg.Wait()
 	}
+
+	if sweep {
+		a.quickPortScan(ctx)
+	}
+}
+
+// routePorts returns, per target IP, the ports used by current routes, so
+// they are always included in quick scans.
+func (a *agent) routePorts() map[string][]int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := map[string][]int{}
+	for _, r := range a.routes {
+		out[r.TargetIP] = append(out[r.TargetIP], r.TargetPort)
+	}
+	return out
+}
+
+func withPorts(base, extra []int) []int {
+	if len(extra) == 0 {
+		return base
+	}
+	seen := map[int]bool{}
+	out := make([]int, 0, len(base)+len(extra))
+	for _, p := range append(append([]int(nil), base...), extra...) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// quickPortScan probes the common ports on every online device.
+func (a *agent) quickPortScan(ctx context.Context) {
+	extra := a.routePorts()
+	a.mu.Lock()
+	var targets []string
+	for ip, d := range a.devices {
+		if d.Online {
+			targets = append(targets, ip)
+		}
+	}
+	a.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8) // devices in parallel; 32 dials each
+	for _, ip := range targets {
+		probe := withPorts(discovery.CommonPorts, extra[ip])
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			open := discovery.ScanPorts(ctx, ip, probe, 32, 600*time.Millisecond)
+			if ctx.Err() != nil {
+				return // partial result; keep what we knew
+			}
+			a.setPorts(ip, probe, open, false)
+		}()
+	}
+	wg.Wait()
+}
+
+// setPorts records a scan result. A full scan replaces the port list; a quick
+// scan only updates the ports it probed, keeping ones found by full scans.
+func (a *agent) setPorts(ip string, probed, open []int, full bool) shared.Device {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	d := a.devices[ip]
+	if d == nil {
+		d = &shared.Device{IP: ip}
+		a.devices[ip] = d
+	}
+	now := time.Now()
+	if full {
+		d.Ports = open
+		d.FullScan = now
+	} else {
+		probedSet := make(map[int]bool, len(probed))
+		for _, p := range probed {
+			probedSet[p] = true
+		}
+		ports := append([]int(nil), open...)
+		for _, p := range d.Ports {
+			if !probedSet[p] {
+				ports = append(ports, p)
+			}
+		}
+		sort.Ints(ports)
+		d.Ports = ports
+	}
+	d.PortsScanned = now
+	if len(open) > 0 {
+		d.Online, d.LastSeen = true, now
+	}
+	return *d // slices are replaced, never mutated, so sharing is safe
+}
+
+func (a *agent) handlePortScan(w http.ResponseWriter, r *http.Request) {
+	var req shared.PortScanRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	ip := net.ParseIP(req.IP).To4()
+	if ip == nil {
+		http.Error(w, "invalid ip", http.StatusBadRequest)
+		return
+	}
+	if !a.targetAllowed(ip) {
+		http.Error(w, "target outside allowed LAN subnets", http.StatusBadRequest)
+		return
+	}
+	if !a.portScanMu.TryLock() {
+		http.Error(w, "a port scan is already running", http.StatusConflict)
+		return
+	}
+	defer a.portScanMu.Unlock()
+
+	ports := withPorts(discovery.CommonPorts, a.routePorts()[ip.String()])
+	workers, timeout := 64, 600*time.Millisecond
+	if req.Full {
+		ports, workers, timeout = discovery.AllPorts(), 1024, 500*time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 100*time.Second)
+	defer cancel()
+	start := time.Now()
+	open := discovery.ScanPorts(ctx, ip.String(), ports, workers, timeout)
+	if ctx.Err() != nil {
+		http.Error(w, "port scan timed out", http.StatusGatewayTimeout)
+		return
+	}
+	log.Printf("port scan %s (full=%v): %d open in %s", ip, req.Full, len(open), time.Since(start).Round(time.Millisecond))
+	writeJSON(w, a.setPorts(ip.String(), ports, open, req.Full))
 }
 
 func (a *agent) inSubnets(ip net.IP) bool {

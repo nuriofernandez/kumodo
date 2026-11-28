@@ -21,7 +21,9 @@ type AgentClient struct {
 }
 
 func NewAgentClient(base, token string) *AgentClient {
-	return &AgentClient{base: strings.TrimRight(base, "/"), token: token, hc: &http.Client{Timeout: 30 * time.Second}}
+	// Callers set tighter per-request contexts; this is only a backstop
+	// (full port scans can take over a minute).
+	return &AgentClient{base: strings.TrimRight(base, "/"), token: token, hc: &http.Client{Timeout: 2 * time.Minute}}
 }
 
 func (a *AgentClient) do(ctx context.Context, method, path string, in, out any) error {
@@ -76,4 +78,9 @@ func (a *AgentClient) Devices(ctx context.Context, scan bool) ([]shared.Device, 
 func (a *AgentClient) Probe(ctx context.Context, req shared.ProbeRequest) (*shared.ProbeResult, error) {
 	var res shared.ProbeResult
 	return &res, a.do(ctx, http.MethodPost, "/api/probe", req, &res)
+}
+
+func (a *AgentClient) ScanPorts(ctx context.Context, req shared.PortScanRequest) (*shared.Device, error) {
+	var d shared.Device
+	return &d, a.do(ctx, http.MethodPost, "/api/portscan", req, &d)
 }
