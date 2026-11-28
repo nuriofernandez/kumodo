@@ -156,7 +156,7 @@ func main() {
 }
 
 // displayName returns name if set, else the hostname without its domain
-// ("masaoarch.cluster.example.com" -> "masaoarch").
+// ("myserver.lan.example.com" -> "myserver").
 func displayName(name string) string {
 	if name = strings.TrimSpace(name); name != "" {
 		return name
