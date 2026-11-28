@@ -290,6 +290,18 @@ outside: `curl -v http://VPS_PUBLIC_IP:<public port>/`.
 
 ## Updating
 
+If the repo is cloned on the VPS and Go 1.25+ is installed there, build and install
+in place. This builds for the VPS's own CPU, installs the binary and unit, and
+restarts `wgf-vps`. Your `vps.env` is never overwritten. On a fresh machine it creates
+`vps.env` from the example and asks you to edit it before starting.
+
+```sh
+git pull
+make vps-install
+```
+
+Or build elsewhere and copy the binary:
+
 ```sh
 scp bin/wgf-vps root@VPS_PUBLIC_IP:/tmp/
 ssh root@VPS_PUBLIC_IP 'install -m 755 /tmp/wgf-vps /usr/local/bin/wgf-vps && systemctl restart wgf-vps'

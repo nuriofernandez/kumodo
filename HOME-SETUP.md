@@ -201,6 +201,19 @@ after a quick TCP connect sweep of each subnet, and runs every 5 minutes.
 
 ## Updating
 
+If the repo is cloned on this machine and Go 1.25+ is installed
+(`sudo pacman -S go` on Arch), build and install in place. This builds for this
+machine's CPU, installs the binary and unit, and restarts `wgf-home`. Your
+`home.env` is never overwritten. On a fresh machine it creates `home.env` from the
+example and asks you to edit it before starting.
+
+```sh
+git pull
+make home-install
+```
+
+Or build elsewhere and copy the binary:
+
 ```sh
 scp bin/wgf-home user@HOME_LAN_IP:/tmp/
 ssh user@HOME_LAN_IP 'sudo install -m 755 /tmp/wgf-home /usr/local/bin/wgf-home && sudo systemctl restart wgf-home'
