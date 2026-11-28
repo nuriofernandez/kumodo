@@ -9,3 +9,7 @@ the right device on your LAN. It works behind CGNAT, and no router configuration
 # Screenshots
 
 <img width="1376" height="768" alt="image" src="https://github.com/user-attachments/assets/de02ace4-ed49-4b21-9ba8-9438bd57eb11" />
+
+<img width="1376" height="768" alt="image" src="https://github.com/user-attachments/assets/0c55dc05-d0ce-458c-bbb6-785751b88c8a" />
+
+<img width="1376" height="768" alt="image" src="https://github.com/user-attachments/assets/1f046078-c340-4106-9d84-7873adcdb222" />
