@@ -1,0 +1,183 @@
+# Kumodo
+
+Kumodo (Kumo, cloud + To/Do, door) exposes services on a home network that sits
+behind CGNAT through a public gateway server. The two machines are linked by a WireGuard
+tunnel. The home side dials out, so no router configuration is needed. Port
+forwards are managed from a web portal on the gateway server.
+
+The Go module and binaries keep the original internal name **wgforward**
+(`wgf-gateway`, `wgf-home`, `WGF_*` env vars, `/etc/wgforward`, `/var/lib/wgforward`).
+"Kumodo" is the product and UI name only. Don't rename the internals without being
+asked.
+
+Terminology: the public machine is the **gateway server** (typically a VPS), and the
+LAN machine is the **home server**, which runs the home agent. Use these names
+everywhere, both in user-facing text and in code (`cmd/gateway`, `wgf-gateway`,
+`gateway.env`, `WGF_GATEWAY_IP`, `-gateway-ip`, the `gateway` JSON fields,
+`make gateway-install`). Don't reintroduce "vps" names. In the portal, use the short
+form "Gateway" where space is tight.
+
+## Privacy rule (important)
+
+The repo is public and must stay anonymous. Never commit real hostnames, domains,
+public or LAN IPs, WireGuard keys, tokens, usernames or any detail of the
+maintainer's servers or homelab. That includes code comments, tests, docs and
+examples. Use generic placeholders (`gateway.example.com`, `myserver`,
+`192.168.1.0/24`, `GATEWAY_PUBLIC_IP`). The `10.8.0.x` WireGuard addresses are the
+documented generic defaults and are fine.
+
+## Architecture
+
+```
+Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home WG_IP:TUNNEL_PORT ──► LAN device IP:PORT
+             wgf-gateway                          wgf-home
+             portal on gateway server WG IP:8080 (VPN-only)
+```
+
+- **wgf-gateway** (`cmd/gateway`) runs on the gateway server. It stores the rules, opens a public
+  listener per rule, serves the portal (static files embedded with `go:embed web`)
+  and pushes the full route list to the agent every 15s and on every change
+  (`PUT /api/routes`).
+- **wgf-home** (`cmd/home`) runs on a LAN machine. It listens on one tunnel port per
+  route, bound to its WireGuard IP, and relays traffic to the LAN target. It also
+  discovers LAN devices and scans their ports.
+- All forwarding is **userspace TCP/UDP proxying** (`internal/forward`): no
+  iptables, NAT or `ip_forward`. The downside is that LAN services see the home
+  agent as the client IP, not the real client.
+- Each rule gets a **tunnel port** from `WGF_TUNNEL_PORTS` (default
+  `40000-40999`), allocated by the gateway server and stable for the rule's life. The gateway server
+  forwards `public_port → agentWGIP:tunnel_port`; the agent forwards
+  `tunnel_port → target_ip:target_port`.
+- The agent persists the last routes it received (`home.json`) and restores them
+  at boot, so forwards come back before the gateway server reconnects.
+
+### Security model
+- Portal: one password (`WGF_PASSWORD`), constant-time compare, 1s delay on
+  failure, in-memory session cookie (HttpOnly, SameSite=Strict, 7 days). It
+  should bind to the gateway server WireGuard IP so it is only reachable over the VPN or an
+  SSH tunnel.
+- Gateway server ↔ agent: bearer token `WGF_TOKEN` (at least 16 chars, the same on both
+  sides). The agent also rejects API and tunnel traffic from any source IP other
+  than `WGF_GATEWAY_IP`.
+- The agent only forwards, probes or scans targets inside its LAN subnets (plus
+  loopback) unless started with `-allow-any-target`.
+- Strict CSP: `default-src 'self'`, no inline scripts **or inline styles**. Never
+  use `style="..."` attributes or `<script>` blocks in the portal. Setting
+  properties through `el.style` in JS is allowed.
+
+## Layout
+
+```
+cmd/gateway/         main.go (flags), server.go (HTTP API, sync loop, sessions),
+                 store.go (rules + saved device names, JSON file), agent.go (agent client),
+                 publicip.go (public IPv4 lookup via https://ipinfo.io/ip at start + every 6h)
+cmd/gateway/web/     index.html, app.js, style.css, icon.png (portal, vanilla JS, no build step)
+cmd/home/        main.go (agent: routes, devices, probe, port scan)
+internal/forward  declarative forward manager: Apply(specs) starts/stops/restarts listeners
+internal/discovery LAN subnet detection, ARP table parsing (/proc/net/arp, `arp -an` fallback),
+                 subnet sweep (TCP connect to port 9 to fill ARP), reverse DNS, ScanPorts/CommonPorts
+internal/shared  types shared by gateway server and agent (Route, Device, AgentStatus, PortScanRequest...)
+deploy/          systemd units + *.env.example
+docs/            GATEWAY-SETUP.md, HOME-SETUP.md operator guides (keep in sync with code changes)
+```
+
+The project uses only the standard library (Go 1.25+, `go.mod` has no
+dependencies). Keep it that way unless there's a strong reason.
+
+## HTTP APIs
+
+**Agent** (`wgf-home`, bearer token + source IP check):
+`GET /api/status` · `PUT /api/routes` (full desired list) · `GET /api/devices[?scan=1]` ·
+`POST /api/probe {ip,port}` · `POST /api/portscan {ip,full}` (one at a time, 409 if busy).
+
+**Portal** (`wgf-gateway`, session cookie; JSON bodies need `Content-Type: application/json`):
+`POST /api/login|logout` · `GET /api/state` · `GET /api/devices[?scan=1]` ·
+`PUT|DELETE /api/devices/{ip}` (saved name/notes) · `POST /api/devices/{ip}/scan {full}` ·
+`POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/probe`.
+
+`/api/state` returns agent status, rules with live gateway server and home stats, the reserved
+ports, the tunnel range, the version, the detected `public_host`, and `gateway`
+(hostname, start time, listen address, agent URL).
+
+When adding a field shared by both binaries, keep the gateway server tolerant of an older
+agent, because users may update one machine before the other. The UI already
+follows this pattern: `agentName()` falls back from `name` to `hostname`.
+
+## Device discovery and port scanning
+- Every `-scan-interval` (default 5 min, flag only) and on "Scan network", the agent runs
+  three steps:
+  1. sweep the subnets (skips subnets with more than 4096 addresses), then read
+     ARP and reverse DNS;
+  2. **quick port scan** of every online device: `discovery.CommonPorts` plus
+     ports used by existing routes;
+  3. merge the results.
+- **Full scan** (1–65535, 1024 workers, 500ms timeout) runs only on demand for one
+  device and replaces its port list.
+- Merge semantics: a quick scan only updates the ports it probed, so ports found
+  by a full scan survive. See `setPorts`.
+- Device fields: `ports`, `ports_scanned`, `full_scan`.
+
+## Config (env vars, flags mirror them)
+
+Gateway server: `WGF_TOKEN`, `WGF_PASSWORD`, `WGF_LISTEN` (portal, default `10.8.0.1:8080`),
+`WGF_AGENT` (default `http://10.8.0.2:7070`), `WGF_DATA`, `WGF_BIND`, `WGF_RESERVED`
+(default `22,51820`; the portal port is added automatically), `WGF_TUNNEL_PORTS`.
+The public IP is always auto-detected; there is intentionally no setting for it.
+
+Home: `WGF_TOKEN`, `WGF_LISTEN` (API and tunnel bind, default `10.8.0.2:7070`),
+`WGF_GATEWAY_IP`, `WGF_STATE`, `WGF_SUBNETS` (default: auto-detect private IPv4 on
+physical interfaces; ignores wg/docker/veth/tailscale…), `WGF_NAME` (display name,
+default: hostname up to the first dot), `WGF_TUNNEL_BIND`.
+
+## Build, test, deploy
+
+```sh
+make build                 # cross-compile both to bin/ (GOOS=linux GOARCH=amd64; override GOARCH=arm64)
+make test                  # go vet + go test
+make gateway-install           # ON the gateway server from a checkout: native build, install binary+unit, restart
+make home-install          # ON the home server: same for wgf-home
+```
+
+Install targets never overwrite an existing `/etc/wgforward/*.env`. On the first
+install they create it from the example and stop.
+
+`bin/` and `.idea/` are gitignored. `node --check cmd/gateway/web/app.js` is a quick
+syntax check for the portal.
+
+Local end-to-end test without WireGuard: run both binaries on loopback, e.g.
+`wgf-home -listen 127.0.0.1:17070 -gateway-ip 127.0.0.1 -subnets 127.0.0.0/8 …` and
+`wgf-gateway -listen 127.0.0.1:18080 -agent http://127.0.0.1:17070 …` with the same
+`-token`. Note that macOS has no ARP entry for 127.0.0.1, so that "device" shows
+as offline.
+
+## Deployment gotchas
+- systemd units are **ordered after** `wg-quick@wg0` (and `docker.service` on
+  the gateway server) but do **not** require it. If the WireGuard IP isn't assigned yet, the
+  bind fails with "cannot assign requested address" and systemd retries every 3s
+  (`StartLimitIntervalSec=0`). That error almost always means the tunnel is down.
+- Units run with `DynamicUser`, `ProtectSystem=strict` and `StateDirectory=wgforward`.
+  The gateway server unit gets `CAP_NET_BIND_SERVICE` for ports below 1024.
+- WireGuard on the gateway server via a **wg-easy** container must use `network_mode: host`.
+  On a bridge network, `wg0` and its IP exist only inside the container. With host
+  networking Docker rejects `sysctls:`, so set them on the host instead.
+- wg-easy client configs include `DNS =`, which breaks `wg-quick` on systems
+  without `resolvconf` (e.g. stock Arch). The home config should have
+  `AllowedIPs = <gateway server WG IP>/32` (not `0.0.0.0/0`) and `PersistentKeepalive = 25`.
+- A connection timeout on a public port usually means a firewall (ufw, iptables or
+  the cloud provider) is blocking it before it reaches `wgf-gateway`. A reset or empty
+  reply points at the tunnel or the home side.
+
+## Portal UI conventions
+- Hash routing (`#status`, `#devices`, `#forwards`, `#about`), left sidebar
+  (horizontal tab strip under 760px).
+- `renderAll()` re-renders only the visible view. The state polls every 4s and
+  devices every 30s.
+- Build DOM with the `h("tag.class", attrs, ...children)` helper. Children are
+  text nodes, so never use `innerHTML` with data.
+- Port forwards are created and edited only on the Port forwards tab. Other tabs
+  link there with `forwardPort(ip, port)` (opens the add dialog prefilled) or
+  `showRule(id)` (jumps there and highlights the row).
+- Overall status pill: **Operational** / **Degraded** (any forward error) /
+  **Agent offline**.
+- Light and dark themes come from the CSS variables in `:root`. Keep both working,
+  and check the layout at phone width.
