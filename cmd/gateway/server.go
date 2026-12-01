@@ -88,6 +88,9 @@ func (s *Server) syncOnce(ctx context.Context) {
 			continue
 		}
 		routes = append(routes, shared.Route{ID: r.ID, Proto: r.Proto, TunnelPort: r.TunnelPort, TargetIP: r.TargetIP, TargetPort: r.TargetPort})
+		if r.PublicPort == 0 {
+			continue // tunnel only
+		}
 		specs = append(specs, forward.Spec{
 			ID:     r.ID,
 			Proto:  r.Proto,

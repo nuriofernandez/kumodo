@@ -161,6 +161,10 @@
           <input name="public_port" type="number" min="1" max="65535" required>
         </label>
       </div>
+      <div class="check-row">
+        <label class="check"><input type="checkbox" name="no_public"> Don't expose to the internet</label>
+        <span id="no-public-info" class="info" tabindex="0" role="note">i</span>
+      </div>
       <div class="row">
         <label class="grow">Home device
           <input name="target_ip" list="device-options" placeholder="192.168.1.x" required autocomplete="off">

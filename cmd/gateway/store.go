@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -117,8 +118,10 @@ func (s *Store) SaveRule(r Rule) (Rule, error) {
 	if !shared.ValidProto(r.Proto) {
 		return r, invalid("protocol must be tcp, udp or both")
 	}
-	if r.PublicPort < 1 || r.PublicPort > 65535 {
-		return r, invalid("public port must be 1-65535")
+	// Public port 0 means no public listener: the forward is then only reachable
+	// from the gateway server itself at agentWGIP:tunnel_port (e.g. for Caddy).
+	if r.PublicPort < 0 || r.PublicPort > 65535 {
+		return r, invalid("public port must be 1-65535, or empty for none")
 	}
 	if r.TargetPort < 1 || r.TargetPort > 65535 {
 		return r, invalid("target port must be 1-65535")
@@ -126,10 +129,10 @@ func (s *Store) SaveRule(r Rule) (Rule, error) {
 	if ip := net.ParseIP(r.TargetIP); ip == nil || ip.To4() == nil {
 		return r, invalid("target must be an IPv4 address")
 	}
-	if s.reserved[r.PublicPort] {
+	if r.PublicPort != 0 && s.reserved[r.PublicPort] {
 		return r, invalid("public port %d is reserved", r.PublicPort)
 	}
-	if r.PublicPort >= s.tunLo && r.PublicPort <= s.tunHi {
+	if r.PublicPort != 0 && r.PublicPort >= s.tunLo && r.PublicPort <= s.tunHi {
 		return r, invalid("public port %d is inside the tunnel port range %d-%d", r.PublicPort, s.tunLo, s.tunHi)
 	}
 
@@ -143,7 +146,7 @@ func (s *Store) SaveRule(r Rule) (Rule, error) {
 			continue
 		}
 		usedTun[o.TunnelPort] = true
-		if o.PublicPort == r.PublicPort && shared.ProtosOverlap(o.Proto, r.Proto) {
+		if r.PublicPort != 0 && o.PublicPort == r.PublicPort && shared.ProtosOverlap(o.Proto, r.Proto) {
 			return r, invalid("public port %d/%s is already used by %q", r.PublicPort, r.Proto, o.Name)
 		}
 	}
@@ -168,7 +171,7 @@ func (s *Store) SaveRule(r Rule) (Rule, error) {
 		}
 	}
 	if r.Name == "" {
-		r.Name = fmt.Sprintf("%s %d", r.Proto, r.PublicPort)
+		r.Name = fmt.Sprintf("%s %d", r.Proto, cmp.Or(r.PublicPort, r.TargetPort))
 	}
 	if idx >= 0 {
 		s.st.Rules[idx] = r

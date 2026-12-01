@@ -48,6 +48,10 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
   `40000-40999`), allocated by the gateway server and stable for the rule's life. The gateway server
   forwards `public_port → agentWGIP:tunnel_port`; the agent forwards
   `tunnel_port → target_ip:target_port`.
+- A rule with `public_port` 0 is **tunnel only**: the gateway server opens no public
+  listener, and the route still goes to the agent. A reverse proxy on the gateway server
+  (e.g. Caddy) points at `agentWGIP:tunnel_port` directly; the agent's source-IP check
+  already allows it.
 - The agent persists the last routes it received (`home.json`) and restores them
   at boot, so forwards come back before the gateway server reconnects.
 

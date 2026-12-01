@@ -289,6 +289,24 @@ curl -s -H "Authorization: Bearer $(grep ^WGF_TOKEN= /etc/wgforward/gateway.env 
 Create a forward in the portal, open the port in the firewall (step 5), then from
 outside: `curl -v http://GATEWAY_PUBLIC_IP:<public port>/`.
 
+### Behind a reverse proxy (no public port)
+
+To serve a home device through a reverse proxy on the gateway server, like Caddy,
+tick **Don't expose to the internet** on the forward. The gateway server then opens no
+public port for it. The portal shows the forward as `10.8.0.2:<tunnel port>`, and that's
+where the proxy points:
+
+```
+app.example.com {
+	reverse_proxy 10.8.0.2:40000
+}
+```
+
+The home agent only accepts tunnel traffic from the gateway server's WireGuard IP, so
+this works for anything on the gateway server (including Docker containers, whose
+traffic leaves through `wg0` as `10.8.0.1`). The tunnel port stays the same for the
+forward's whole life, but a deleted and recreated forward may get a different one.
+
 ---
 
 ## Updating

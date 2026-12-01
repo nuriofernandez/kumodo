@@ -121,6 +121,10 @@ const agentName = (st) => (st ? st.name || st.hostname : "");
 function deviceByIP(ip) { return state.devices.find((d) => d.ip === ip); }
 function deviceLabel(d) { return d ? d.name || d.hostname || (d.self ? "home server" : "") : ""; }
 const rules = () => (state.data ? state.data.rules : []);
+// A rule without a public port is only reachable from the gateway server, at the agent's tunnel port.
+const agentHost = () => new URL(state.data.gateway.agent).hostname;
+const ruleAddr = (r) => r.public_port ? `${state.data.public_host || ""}:${r.public_port}` : `${agentHost()}:${r.tunnel_port}`;
+const ruleStats = (r) => (r.gateway || r.home || {}).stats;
 
 // ---------- derived status ----------
 
@@ -130,7 +134,7 @@ function totals() {
     if (!r.enabled) continue;
     t.enabled++;
     if (r.gateway && !r.gateway.error) t.listening++;
-    const s = r.gateway && r.gateway.stats;
+    const s = ruleStats(r);
     if (s) { t.active += s.active; t.total += s.total; t.in += s.bytes_in; t.out += s.bytes_out; }
   }
   return t;
@@ -383,22 +387,22 @@ function ruleStatus(r) {
   if (!state.data.agent.online) return h("span.status-bad", null, "Home agent offline");
   if (r.home && r.home.error) return h("span.status-bad", { title: r.home.error }, "Home: " + r.home.error);
   if (!r.home) return h("span.status-off", null, "Syncing…");
-  const s = r.gateway ? r.gateway.stats : { active: 0, total: 0 };
+  const s = ruleStats(r) || { active: 0, total: 0 };
   return h("span.status-ok", null, "Active", h("span.sub", null, `${s.active} open · ${s.total} total`));
 }
 
 function renderRules() {
   const list = rules();
-  const host = state.data.public_host;
   $("#rules-table tbody").replaceChildren(...list.map((r) => {
     const dev = deviceByIP(r.target_ip);
     const toggle = h("label.switch", { title: r.enabled ? "Disable" : "Enable" },
       h("input", { type: "checkbox", checked: r.enabled, onchange: (e) => toggleRule(r, e.target.checked) }),
       h("span"));
-    const stats = r.gateway ? r.gateway.stats : null;
+    const stats = ruleStats(r);
     return h("tr", { id: "rule-" + r.id, class: [r.enabled ? "" : "disabled", state.highlight === r.id ? "flash" : ""].join(" ").trim() },
       h("td", null, r.name, h("span.sub", null, protoLabel[r.proto])),
-      h("td", null, h("span.mono", null, (host || "") + ":" + r.public_port)),
+      h("td", null, h("span.mono", null, ruleAddr(r)),
+        r.public_port ? null : h("span.tag", { title: "No public port: only reachable from the gateway server, e.g. for a reverse proxy" }, "tunnel only")),
       h("td.arrow", null, "→"),
       h("td", null, h("span.mono", null, `${r.target_ip}:${r.target_port}`),
         deviceLabel(dev) ? h("span.sub", null, deviceLabel(dev)) : null),
@@ -454,7 +458,7 @@ function portsRow(d) {
       h("span.port-name", null, serviceNames[p] || ""),
       used.length
         ? used.map((r) => h("a.port-link.linked", { href: "#forwards", onclick: (e) => { e.preventDefault(); showRule(r.id); } },
-            `Forwarded on :${r.public_port} →`))
+            `Forwarded on ${r.public_port ? ":" + r.public_port : "tunnel"} →`))
         : h("a.port-link", { href: "#forwards", onclick: (e) => { e.preventDefault(); forwardPort(d.ip, p); } }, "Forward this port →"));
   });
   const scanned = d.full_scan && !isZeroTime(d.full_scan)
@@ -565,6 +569,14 @@ function suggestPublicPort(port) {
   return taken(port) ? "" : port;
 }
 
+// Without a public port the gateway server opens nothing to the internet; the field is disabled
+// so the browser skips its validation, and the submit sends 0.
+function syncNoPublic() {
+  const f = ruleForm.elements;
+  f.public_port.disabled = f.no_public.checked;
+}
+ruleForm.elements.no_public.addEventListener("change", syncNoPublic);
+
 function openRule(rule, presetIP, presetPort) {
   editingRule = rule;
   ruleForm.reset();
@@ -575,7 +587,8 @@ function openRule(rule, presetIP, presetPort) {
   if (rule) {
     f.name.value = rule.name;
     f.proto.value = rule.proto;
-    f.public_port.value = rule.public_port;
+    f.public_port.value = rule.public_port || "";
+    f.no_public.checked = !rule.public_port;
     f.target_ip.value = rule.target_ip;
     f.target_port.value = rule.target_port;
     f.enabled.checked = rule.enabled;
@@ -595,6 +608,13 @@ function openRule(rule, presetIP, presetPort) {
     ? `Reserved public ports: ${d.reserved.join(", ")}. Ports ${d.tunnel_range.join("-")} are used internally for tunnels. ` +
       `Remember to open the public port in the gateway server firewall.`
     : "";
+  syncNoPublic();
+  const tip = d
+    ? "The gateway server opens no public port for this forward. The device stays reachable from the gateway server itself, " +
+      `at ${agentHost()}:<tunnel port> (shown after saving). Handy for a reverse proxy like Caddy running there.`
+    : "";
+  $("#no-public-info").dataset.tip = tip;
+  $("#no-public-info").setAttribute("aria-label", tip);
   ruleDialog.showModal();
   (rule || presetPort ? f.public_port : presetIP ? f.target_port : f.name).focus();
 }
@@ -615,7 +635,7 @@ ruleForm.addEventListener("submit", async (e) => {
   const body = {
     name: f.name.value,
     proto: f.proto.value,
-    public_port: Number(f.public_port.value),
+    public_port: f.no_public.checked ? 0 : Number(f.public_port.value),
     target_ip: f.target_ip.value.trim(),
     target_port: Number(f.target_port.value),
     enabled: f.enabled.checked,
@@ -667,7 +687,7 @@ async function toggleRule(rule, enabled) {
 }
 
 async function deleteRule(rule) {
-  if (!confirm(`Delete forward "${rule.name}" (public port ${rule.public_port})?`)) return;
+  if (!confirm(`Delete forward "${rule.name}" (${ruleAddr(rule)})?`)) return;
   try {
     await api("DELETE", "/api/rules/" + rule.id);
     toast("Deleted");

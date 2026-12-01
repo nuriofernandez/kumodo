@@ -99,6 +99,24 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin-bottom: 12px; }
 label.check { flex-direction: row; align-items: center; gap: 6px; margin: 0; color: var(--text); white-space: nowrap; }
 label.check input { width: auto; }
+/* Checkbox with an (i) next to it; the tooltip spans the row so it never overflows the dialog. */
+.check-row { position: relative; display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.info {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--muted);
+  color: var(--muted); font-size: 11px; font-weight: 700;
+  cursor: help; user-select: none;
+}
+input:disabled { opacity: .5; cursor: not-allowed; }
+.info:hover, .info:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
+.info::after {
+  content: attr(data-tip); display: none;
+  position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 10;
+  padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--card); color: var(--text); box-shadow: var(--shadow);
+  font-size: 12px; font-weight: 400; line-height: 1.45; white-space: normal;
+}
+.info:hover::after, .info:focus::after { display: block; }
 
 /* ---------- login ---------- */
 .login { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
