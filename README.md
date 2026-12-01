@@ -8,8 +8,8 @@ the right device on your LAN. It works behind CGNAT, and no router configuration
 
 # Screenshots
 
-<img width="1376" height="768" alt="image" src="https://github.com/user-attachments/assets/de02ace4-ed49-4b21-9ba8-9438bd57eb11" />
+<img width="1376" height="768" alt="image" src="https://i.imgur.com/yLjcako.png" />
 
-<img width="1376" height="768" alt="image" src="https://github.com/user-attachments/assets/0c55dc05-d0ce-458c-bbb6-785751b88c8a" />
+<img width="1376" height="768" alt="image" src="https://i.imgur.com/gwsEO7e.png" />
 
-<img width="1376" height="768" alt="image" src="https://github.com/user-attachments/assets/e8cee517-ced5-4080-b648-f9181a32dc60" />
+<img width="1376" height="768" alt="image" src="https://i.imgur.com/AGfRgeA.png" />
