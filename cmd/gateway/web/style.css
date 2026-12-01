@@ -271,7 +271,9 @@ tr.expanded td { border-bottom-color: transparent; }
 .dot.on, .dot.ok { background: var(--ok); }
 .dot.warn { background: var(--warn); }
 .dot.bad { background: var(--bad); }
-.tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); color: var(--muted); margin-left: 6px; vertical-align: 1px; font-weight: 500; }
+.tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); color: var(--muted); margin-left: 6px; vertical-align: 1px; font-weight: 500; user-select: none; }
+/* Addresses select whole on one click: a double-click stops at dots and colons. */
+.select-all { user-select: all; cursor: text; }
 .tag.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 .status-ok { color: var(--ok); }
 .status-bad { color: var(--bad); }

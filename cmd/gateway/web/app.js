@@ -401,7 +401,7 @@ function renderRules() {
     const stats = ruleStats(r);
     return h("tr", { id: "rule-" + r.id, class: [r.enabled ? "" : "disabled", state.highlight === r.id ? "flash" : ""].join(" ").trim() },
       h("td", null, r.name, h("span.sub", null, protoLabel[r.proto])),
-      h("td", null, h("span.mono", null, ruleAddr(r)),
+      h("td", null, h("span.mono.select-all", { title: "Click to select" }, ruleAddr(r)),
         r.public_port ? null : h("span.tag", { title: "No public port: only reachable from the gateway server, e.g. for a reverse proxy" }, "tunnel only")),
       h("td.arrow", null, "→"),
       h("td", null, h("span.mono", null, `${r.target_ip}:${r.target_port}`),
@@ -542,7 +542,7 @@ function renderAbout() {
   const kv = (k, v) => [h("dt", null, k), h("dd", null, v)];
   $("#about-config").replaceChildren(...[
     kv("Public address", d.public_host
-      ? [h("span.mono", null, d.public_host), h("span.tag", { title: "Looked up via ipinfo.io every 6 hours" }, "auto-detected")]
+      ? [h("span.mono.select-all", { title: "Click to select" }, d.public_host), h("span.tag", { title: "Looked up via ipinfo.io every 6 hours" }, "auto-detected")]
       : "unknown (lookup failed, see the wgf-gateway log)"),
     kv("Portal", h("span.mono", null, d.gateway ? d.gateway.listen : "—")),
     kv("Home agent API", h("span.mono", null, d.gateway ? d.gateway.agent : "—")),
