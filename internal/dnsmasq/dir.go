@@ -21,6 +21,23 @@ var (
 	ErrConflict = errors.New("conflict")
 )
 
+// userError is a message for the portal that still matches its sentinel with errors.Is.
+type userError struct {
+	kind error
+	msg  string
+}
+
+func (e *userError) Error() string { return e.msg }
+func (e *userError) Unwrap() error { return e.kind }
+
+func invalidf(format string, a ...any) error {
+	return &userError{ErrInvalid, fmt.Sprintf(format, a...)}
+}
+
+func conflictf(format string, a ...any) error {
+	return &userError{ErrConflict, fmt.Sprintf(format, a...)}
+}
+
 const maxFileSize = 1 << 20
 
 // File is one conf file as the portal shows it. Hash identifies the content
@@ -80,7 +97,7 @@ func (d *Dir) Status() Status {
 // the File.Hash the caller saw, or "" to create a new file.
 func (d *Dir) Put(name, hash string, want []Entry) (File, error) {
 	if !ValidName(name) {
-		return File{}, fmt.Errorf("%w: file name must match [a-z0-9._-]+.conf", ErrInvalid)
+		return File{}, invalidf("file name must match [a-z0-9._-]+.conf")
 	}
 	want, err := normalize(want)
 	if err != nil {
@@ -94,14 +111,14 @@ func (d *Dir) Put(name, hash string, want []Entry) (File, error) {
 	exists := !errors.Is(err, fs.ErrNotExist)
 	switch {
 	case !exists && hash != "":
-		return File{}, fmt.Errorf("%w: %s was deleted on the home server", ErrConflict, name)
+		return File{}, conflictf("%s was deleted on the home server", name)
 	case !exists:
 	case err != nil:
-		return File{}, fmt.Errorf("%w: %s: %v", ErrConflict, name, err)
+		return File{}, conflictf("%s: %v", name, err)
 	case hash == "":
-		return File{}, fmt.Errorf("%w: %s already exists", ErrConflict, name)
+		return File{}, conflictf("%s already exists", name)
 	case hash != f.Hash:
-		return File{}, fmt.Errorf("%w: %s changed on the home server, reload and try again", ErrConflict, name)
+		return File{}, conflictf("%s changed on the home server, reload and try again", name)
 	}
 
 	// Write only on a real change: every write restarts dnsmasq
@@ -119,7 +136,7 @@ func (d *Dir) Put(name, hash string, want []Entry) (File, error) {
 // with other lines may belong to another tool. A missing file is not an error.
 func (d *Dir) Delete(name string) error {
 	if !ValidName(name) {
-		return fmt.Errorf("%w: file name must match [a-z0-9._-]+.conf", ErrInvalid)
+		return invalidf("file name must match [a-z0-9._-]+.conf")
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -128,10 +145,10 @@ func (d *Dir) Delete(name string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %s: %v", ErrConflict, name, err)
+		return conflictf("%s: %v", name, err)
 	}
 	if f.OtherLines > 0 {
-		return fmt.Errorf("%w: %s has %d other lines; remove them on the home server first", ErrConflict, name, f.OtherLines)
+		return conflictf("%s has %d other lines; remove them on the home server first", name, f.OtherLines)
 	}
 	return os.Remove(filepath.Join(d.path, name))
 }

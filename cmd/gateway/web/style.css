@@ -310,6 +310,21 @@ td .actions-cell { display: inline-flex; gap: 6px; align-items: center; }
 .lan-intro { margin: 0 0 14px; }
 .lan-issues { margin-bottom: 14px; }
 
+/* ---------- Local DNS ---------- */
+.dns-files { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.dns-files:empty { display: none; }
+.dns-new { display: flex; gap: 8px; }
+.dns-new input { width: 180px; }
+.dns-new button { white-space: nowrap; }
+.dns-note { margin: 0; }
+.dns-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.dns-head h3 { margin: 0 6px 0 0; }
+.dns-head .tag { margin-left: 0; }
+.tag.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+tr.editing td { background: var(--accent-soft); }
+.dns-add { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.dns-add input { flex: 1; min-width: 0; }
+
 /* ---------- about ---------- */
 .about-hero { display: flex; gap: 20px; align-items: flex-start; }
 .about-hero p { margin: 0 0 8px; }
@@ -371,4 +386,8 @@ dialog h2 { margin-bottom: 16px; font-size: 17px; }
   .row { flex-direction: column; gap: 0; }
   .about-hero { flex-direction: column; }
   .ports-row td { padding-left: 14px; }
+  .dns-new, .dns-new input { width: 100%; }
+  .dns-add { flex-wrap: wrap; }
+  .dns-add input { flex: 1 1 100%; }
+  .dns-add > .muted { display: none; }
 }

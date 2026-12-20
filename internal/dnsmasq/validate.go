@@ -1,7 +1,6 @@
 package dnsmasq
 
 import (
-	"fmt"
 	"net/netip"
 	"regexp"
 	"strings"
@@ -40,15 +39,15 @@ func normalize(in []Entry) ([]Entry, error) {
 	for _, e := range in {
 		d := strings.ToLower(strings.TrimSpace(e.Domain))
 		if !validDomain(d) {
-			return nil, fmt.Errorf("%w: invalid domain %q", ErrInvalid, e.Domain)
+			return nil, invalidf("invalid domain %q: use letters, digits, hyphens and dots", e.Domain)
 		}
 		addr, err := netip.ParseAddr(strings.TrimSpace(e.IP))
 		if err != nil || addr.Zone() != "" {
-			return nil, fmt.Errorf("%w: invalid IP %q", ErrInvalid, e.IP)
+			return nil, invalidf("invalid IP %q", e.IP)
 		}
 		n := Entry{Domain: d, IP: addr.String()}
 		if seen[n] {
-			return nil, fmt.Errorf("%w: %s → %s is listed twice", ErrInvalid, n.Domain, n.IP)
+			return nil, invalidf("%s → %s is listed twice", n.Domain, n.IP)
 		}
 		seen[n] = true
 		out = append(out, n)

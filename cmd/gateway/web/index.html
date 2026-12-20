@@ -15,6 +15,7 @@
     <symbol id="i-devices" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></g></symbol>
     <symbol id="i-forwards" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></g></symbol>
     <symbol id="i-vpn" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></g></symbol>
+    <symbol id="i-dns" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h4M7 15h4M14 9h3M14 15h3"/></g></symbol>
     <symbol id="i-about" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></g></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></g></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></g></symbol>
@@ -49,6 +50,7 @@
         <a href="#devices" data-tab="devices"><svg class="ic"><use href="#i-devices"/></svg><span>Devices</span><span id="nav-devices-count" class="nav-count"></span></a>
         <a href="#forwards" data-tab="forwards"><svg class="ic"><use href="#i-forwards"/></svg><span>Port forwards</span><span id="nav-forwards-count" class="nav-count"></span></a>
         <a href="#lan-access" data-tab="lan-access"><svg class="ic"><use href="#i-vpn"/></svg><span>VPN access</span><span id="nav-lan-count" class="nav-count"></span></a>
+        <a href="#dns" data-tab="dns"><svg class="ic"><use href="#i-dns"/></svg><span>Local DNS</span></a>
         <a href="#about" data-tab="about"><svg class="ic"><use href="#i-about"/></svg><span>About</span></a>
       </nav>
 
@@ -140,6 +142,29 @@
               <li>Each VPN client: add <span class="mono lan-subnets">the LAN subnet</span> to AllowedIPs. To resolve LAN names, set its DNS to the home server's LAN IP.</li>
             </ol>
             <p class="muted small">Step by step in <span class="mono">docs/HOME-SETUP.md</span>, section “VPN access to the LAN”.</p>
+          </div>
+        </section>
+
+        <!-- ===== Local DNS ===== -->
+        <section class="view" data-view="dns">
+          <div class="view-head">
+            <h2>Local DNS</h2>
+            <form id="dns-new-form" class="dns-new" hidden>
+              <input name="name" placeholder="name.conf" required autocomplete="off" aria-label="New file name">
+              <button type="submit" class="primary">+ New file</button>
+            </form>
+          </div>
+          <p id="dns-error" class="error" hidden></p>
+          <div id="dns-unavailable" class="card" hidden><p id="dns-unavailable-text" class="muted dns-note"></p></div>
+          <div id="dns-files" class="dns-files"></div>
+          <p id="dns-empty" class="empty" hidden>No .conf files yet. Create one to add local domains.</p>
+          <div class="card">
+            <h3>How it works</h3>
+            <ul class="flow">
+              <li>Each card is a file in <span id="dns-dir" class="mono">/etc/dnsmasq.d</span> on the home server. An entry is a line <span class="mono">address=/domain/IP</span>: it answers for the domain and all its subdomains.</li>
+              <li>Other lines (comments, settings, files from other tools) are kept as they are. A file can only be deleted here when it has none.</li>
+              <li>After each change the home server checks the config with <span class="mono">dnsmasq --test</span> and restarts dnsmasq. Its log: <span class="mono">journalctl -u wgf-dnsmasq-reload</span>.</li>
+            </ul>
           </div>
         </section>
 

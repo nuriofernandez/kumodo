@@ -40,6 +40,9 @@ const state = {
   expanded: new Set(),   // device IPs whose port list is open
   scanning: new Set(),   // device IPs with a port scan in flight
   highlight: null,       // rule id to flash on the forwards tab
+  dns: null,             // GET /api/dns
+  dnsError: "",
+  dnsEdit: null,         // {file, i}: the entry being edited
 };
 
 class AuthError extends Error {}
@@ -57,7 +60,7 @@ async function api(method, path, body) {
     showLogin();
     throw new AuthError("login required");
   }
-  if (!res.ok) throw new Error((json && json.error) || res.statusText);
+  if (!res.ok) throw Object.assign(new Error((json && json.error) || res.statusText), { status: res.status });
   return json;
 }
 
@@ -217,7 +220,7 @@ $("#logout").addEventListener("click", async () => {
 
 // ---------- navigation ----------
 
-const VIEWS = ["status", "devices", "forwards", "lan-access", "about"];
+const VIEWS = ["status", "devices", "forwards", "lan-access", "dns", "about"];
 
 function currentView() {
   const v = location.hash.slice(1);
@@ -237,7 +240,11 @@ function go(view) {
   window.scrollTo(0, 0);
 }
 
-window.addEventListener("hashchange", () => { showView(); renderAll(); });
+window.addEventListener("hashchange", () => {
+  showView();
+  renderAll();
+  if (currentView() === "dns") loadDNS();
+});
 
 // ---------- data loading ----------
 
@@ -279,7 +286,7 @@ async function start() {
   $("#login").hidden = true;
   $("#app").hidden = false;
   showView();
-  await Promise.all([loadState(), loadDevices()]);
+  await Promise.all([loadState(), loadDevices(), currentView() === "dns" && loadDNS()]);
   stopPolling();
   pollTimer = setInterval(loadState, 4000);
   devTimer = setInterval(() => loadDevices(false), 30000);
@@ -626,6 +633,145 @@ async function toggleLAN(ip, enabled) {
     loadState();
   }
 }
+
+// --- Local DNS ---
+// Rendered only when the DNS list loads or changes, never by the 4s poll, so typing isn't lost.
+
+async function loadDNS() {
+  try {
+    state.dns = await api("GET", "/api/dns");
+    state.dnsError = "";
+  } catch (ex) {
+    if (ex instanceof AuthError) return;
+    state.dnsError = ex.message;
+  }
+  renderDNS();
+}
+
+function renderDNS() {
+  const d = state.dns;
+  const avail = !!(d && d.available);
+  $("#dns-error").hidden = !state.dnsError;
+  $("#dns-error").textContent = state.dnsError;
+  $("#dns-unavailable").hidden = !d || avail;
+  $("#dns-unavailable-text").textContent = d && !avail ? "Local DNS is not available: " + (d.error || "unknown reason") : "";
+  $("#dns-new-form").hidden = !avail;
+  if (d && d.dir) $("#dns-dir").textContent = d.dir;
+  const files = avail ? d.files || [] : [];
+  $("#dns-files").replaceChildren(...files.map(dnsCard));
+  $("#dns-empty").hidden = !avail || files.length > 0;
+}
+
+function dnsCard(f) {
+  const n = f.entries.length;
+  const deletable = !f.read_only && !f.other_lines;
+  const head = h("div.dns-head", null,
+    h("h3.mono", null, f.name),
+    h("span.tag", null, `${n} entr${n === 1 ? "y" : "ies"}`),
+    f.other_lines ? h("span.tag", { title: "Comments and other dnsmasq settings. They are kept as they are; change them on the home server." },
+      `${f.other_lines} other line${f.other_lines === 1 ? "" : "s"}`) : null,
+    f.read_only ? h("span.tag.warn", { title: f.read_only }, "read-only") : null,
+    h("div.spacer"),
+    h("button.small.ghost.danger", {
+      disabled: !deletable, onclick: () => deleteDNSFile(f),
+      title: deletable ? "Delete this file" : "Only files without other lines can be deleted here",
+    }, "Delete file"));
+  if (f.read_only) return h("div.card.dns-file", null, head, h("p.muted.small.dns-note", null, "Can't be edited here: " + f.read_only));
+
+  const edit = state.dnsEdit && state.dnsEdit.file === f.name ? state.dnsEdit.i : -1;
+  const rows = f.entries.map((e, i) => {
+    const label = deviceLabel(deviceByIP(e.ip));
+    return h("tr", { class: i === edit ? "editing" : "" },
+      h("td", null, h("span.mono.select-all", null, e.domain)),
+      h("td", null, h("span.mono", null, e.ip), label ? h("span.sub", null, label) : null),
+      h("td.right", null, h("span.actions-cell", null,
+        h("button.small.ghost", { onclick: () => editDNSEntry(f, i) }, "Edit"),
+        h("button.small.ghost.danger", { onclick: () => removeDNSEntry(f, i) }, "Delete"))));
+  });
+  const cur = edit >= 0 ? f.entries[edit] : null;
+  const form = h("form.dns-add", { "data-file": f.name, onsubmit: (ev) => { ev.preventDefault(); saveDNSEntry(f, edit, ev.target.elements); } },
+    h("input", { name: "domain", placeholder: "nas.home", required: true, autocomplete: "off", "aria-label": "Domain", value: cur && cur.domain }),
+    h("span.muted", null, "→"),
+    h("input", { name: "ip", placeholder: "192.168.1.x", required: true, autocomplete: "off", "aria-label": "IP address", list: "device-options", value: cur && cur.ip }),
+    h("button.primary", { type: "submit" }, cur ? "Save" : "Add"),
+    cur ? h("button.ghost", { type: "button", onclick: () => { state.dnsEdit = null; renderDNS(); } }, "Cancel") : null);
+  return h("div.card.dns-file", null, head,
+    n ? h("div.table-wrap", null, h("table", null,
+      h("thead", null, h("tr", null, h("th", null, "Domain"), h("th", null, "IP"), h("th"))),
+      h("tbody", null, rows))) : h("p.empty", null, "No entries yet."),
+    form);
+}
+
+function focusDNSForm(file) {
+  const form = $$(".dns-add").find((el) => el.dataset.file === file);
+  if (form) form.elements.domain.focus();
+}
+
+function editDNSEntry(f, i) {
+  state.dnsEdit = { file: f.name, i };
+  renderDNS();
+  focusDNSForm(f.name);
+}
+
+// putDNS sends the file's full entry list. A conflict means the file changed on the home server: reload it.
+async function putDNS(f, entries, done) {
+  try {
+    await api("PUT", "/api/dns/" + encodeURIComponent(f.name), { hash: f.hash, entries });
+  } catch (ex) {
+    if (ex instanceof AuthError) return;
+    toast(ex.message, true);
+    if (ex.status === 409) loadDNS();
+    return;
+  }
+  state.dnsEdit = null;
+  toast(done);
+  await loadDNS();
+  focusDNSForm(f.name);
+}
+
+function saveDNSEntry(f, i, el) {
+  const entry = { domain: el.domain.value.trim(), ip: el.ip.value.trim() };
+  const entries = f.entries.slice();
+  if (i >= 0) entries[i] = entry;
+  else entries.push(entry);
+  putDNS(f, entries, i >= 0 ? "Saved" : `Added ${entry.domain}`);
+}
+
+function removeDNSEntry(f, i) {
+  const e = f.entries[i];
+  if (!confirm(`Delete ${e.domain} → ${e.ip} from ${f.name}?`)) return;
+  putDNS(f, f.entries.filter((_, j) => j !== i), "Deleted");
+}
+
+async function deleteDNSFile(f) {
+  const n = f.entries.length;
+  if (!confirm(`Delete ${f.name}${n ? ` and its ${n} entr${n === 1 ? "y" : "ies"}` : ""}?`)) return;
+  try {
+    await api("DELETE", "/api/dns/" + encodeURIComponent(f.name));
+    toast("Deleted " + f.name);
+  } catch (ex) {
+    if (ex instanceof AuthError) return;
+    toast(ex.message, true);
+  }
+  loadDNS();
+}
+
+$("#dns-new-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = e.target.elements.name;
+  let name = input.value.trim().toLowerCase();
+  if (!name.endsWith(".conf")) name += ".conf";
+  try {
+    await api("PUT", "/api/dns/" + encodeURIComponent(name), { hash: "", entries: [] });
+  } catch (ex) {
+    if (!(ex instanceof AuthError)) toast(ex.message, true);
+    return;
+  }
+  input.value = "";
+  toast("Created " + name);
+  await loadDNS();
+  focusDNSForm(name);
+});
 
 // ---------- rule actions ----------
 
