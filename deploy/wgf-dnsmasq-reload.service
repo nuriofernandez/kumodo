@@ -1,0 +1,19 @@
+[Unit]
+Description=Check the dnsmasq config and restart dnsmasq (Local DNS changes from wgf-home)
+# Never stop reacting to changes, however many come in a row.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# dnsmasq reads its conf-dir only at start, and the agent has no right to
+# restart services: this root-side unit does it for it.
+# The pause lets a burst of changes settle: events that arrive while this runs
+# don't trigger it again, so the restart must come after the last one.
+ExecStartPre=sleep 1
+# A config that fails the check leaves the running dnsmasq untouched. Debian's
+# dnsmasq reads /etc/dnsmasq.d through its own helper (CONFIG_DIR in
+# /etc/default/dnsmasq), so check with that helper, the same check its restart
+# runs; elsewhere dnsmasq.conf names the directory itself.
+ExecStart=sh -c 'h=/usr/share/dnsmasq/systemd-helper; if [ -x $$h ]; then exec $$h checkconfig; fi; exec dnsmasq --test'
+# try-restart: a dnsmasq that is stopped stays stopped.
+ExecStart=systemctl try-restart dnsmasq.service

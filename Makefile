@@ -56,8 +56,20 @@ home-install: home-system
 
 # Idempotent host setup for VPN access to the LAN: IP forwarding now and at
 # every boot, and a hint when nft is missing (the agent reports it too).
+# Then, if dnsmasq is installed, Local DNS: the conf-dir and the root-side
+# units that check and restart dnsmasq whenever the agent changes a file.
 home-system:
 	$(SUDO) install -m 644 deploy/wgf-home.sysctl.conf /etc/sysctl.d/99-wgforward.conf
 	$(SUDO) sysctl -q -p /etc/sysctl.d/99-wgforward.conf
 	@PATH="$$PATH:/usr/sbin:/sbin"; command -v nft >/dev/null || \
 		echo "Note: nft not found. VPN access to the LAN needs it: sudo apt install nftables (Debian/Ubuntu) or sudo pacman -S nftables (Arch)."
+	@PATH="$$PATH:/usr/sbin:/sbin"; if command -v dnsmasq >/dev/null; then \
+		$(SUDO) install -d -m 755 /etc/dnsmasq.d && \
+		$(SUDO) install -m 644 deploy/wgf-dnsmasq-reload.path deploy/wgf-dnsmasq-reload.service /etc/systemd/system/ && \
+		$(SUDO) systemctl daemon-reload && \
+		$(SUDO) systemctl enable --now wgf-dnsmasq-reload.path || exit 1; \
+		grep -qs -e '^conf-dir=/etc/dnsmasq.d' /etc/dnsmasq.conf || grep -qs -e '^CONFIG_DIR=/etc/dnsmasq.d' /etc/default/dnsmasq || \
+			echo "Note: /etc/dnsmasq.conf has no conf-dir=/etc/dnsmasq.d line, so dnsmasq ignores the Local DNS files. Add: conf-dir=/etc/dnsmasq.d/,*.conf"; \
+	else \
+		echo "Note: dnsmasq not found, so the Local DNS tab stays off. Install it to use it."; \
+	fi

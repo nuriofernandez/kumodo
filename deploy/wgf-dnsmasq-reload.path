@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch /etc/dnsmasq.d for Local DNS changes from wgf-home
+
+[Path]
+# Fires on files created, written, renamed or deleted in the directory.
+PathChanged=/etc/dnsmasq.d
+
+[Install]
+WantedBy=paths.target
