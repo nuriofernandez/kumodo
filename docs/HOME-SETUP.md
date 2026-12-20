@@ -349,8 +349,11 @@ Other tools may keep their own files there. Lines that aren't `address=` entries
 (comments, `interface=`, `dhcp-range=`…) are kept as they are and in place; the
 card only counts them. A file with such lines can't be deleted from the portal.
 Symlinks, files that aren't plain text and files the agent can't read are shown
-read-only. A tool that regenerates its own files may drop entries you add to
-them, so keep your names in a file of your own (**New file**).
+read-only. To hide a file from the portal altogether, add a line
+`#Kumodo@ignore` to it: it isn't listed, and the portal can't overwrite or delete
+it (not even by creating a file with the same name).
+
+A tool that regenerates its own files may drop entries you add to them, so keep your names in a file of your own (**New file**).
 
 To use another directory, set `WGF_DNSMASQ_DIR` in `home.env`, and change
 `ReadWritePaths=` in `wgf-home.service` and `PathChanged=` in

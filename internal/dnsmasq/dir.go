@@ -19,6 +19,8 @@ import (
 var (
 	ErrInvalid  = errors.New("invalid")
 	ErrConflict = errors.New("conflict")
+
+	errIgnored = errors.New("marked " + ignoreMarker + ", managed outside Kumodo")
 )
 
 // userError is a message for the portal that still matches its sentinel with errors.Is.
@@ -84,6 +86,9 @@ func (d *Dir) Status() Status {
 			continue
 		}
 		_, f, _, err := d.load(e.Name())
+		if errors.Is(err, errIgnored) {
+			continue
+		}
 		if err != nil {
 			f = File{Name: e.Name(), Entries: []Entry{}, ReadOnly: err.Error()}
 		}
@@ -158,7 +163,7 @@ func (d *Dir) Delete(name, hash string) error {
 }
 
 // load reads a file without following symlinks. An error other than
-// fs.ErrNotExist says why the file can't be edited.
+// fs.ErrNotExist says why the file can't be edited; errIgnored also hides it.
 func (d *Dir) load(name string) (string, File, fs.FileInfo, error) {
 	p := filepath.Join(d.path, name)
 	// Lstat first: opening a FIFO would block, and the file must not be a symlink.
@@ -185,6 +190,8 @@ func (d *Dir) load(name string) (string, File, fs.FileInfo, error) {
 		return "", File{}, nil, errors.New("larger than 1 MiB")
 	case !utf8.Valid(b) || strings.ContainsAny(string(b), "\r\x00"):
 		return "", File{}, nil, errors.New("not plain UTF-8 text with LF line endings")
+	case ignored(splitLines(string(b))):
+		return "", File{}, nil, errIgnored
 	}
 	return string(b), view(name, string(b)), fi, nil
 }

@@ -55,6 +55,21 @@ func TestParseEntry(t *testing.T) {
 	}
 }
 
+func TestIgnored(t *testing.T) {
+	for content, want := range map[string]bool{
+		"#Kumodo@ignore\naddress=/a.home/192.168.1.1\n":    true,
+		"address=/a.home/192.168.1.1\n  #Kumodo@ignore \n": true,
+		"# #Kumodo@ignore\n":                               false,
+		"#Kumodo@ignored\n":                                false,
+		"#kumodo@ignore\n":                                 false,
+		mixed:                                              false,
+	} {
+		if got := ignored(splitLines(content)); got != want {
+			t.Errorf("ignored(%q) = %v, want %v", content, got, want)
+		}
+	}
+}
+
 func TestSetEntries(t *testing.T) {
 	cases := []struct {
 		name, in string
@@ -179,6 +194,23 @@ func TestDir(t *testing.T) {
 	if err := d.Delete("local.conf", "gone"); err != nil {
 		t.Fatalf("delete of a missing file: %v", err)
 	}
+
+	// A file marked #Kumodo@ignore is not listed, and never written or deleted
+	ign := filepath.Join(dir, "ignored.conf")
+	os.WriteFile(ign, []byte("#Kumodo@ignore\n"), 0o644)
+	if st := d.Status(); len(st.Files) != 0 {
+		t.Fatalf("ignored file listed: %+v", st)
+	}
+	if _, err := d.Put("ignored.conf", "", nil); !errors.Is(err, ErrConflict) {
+		t.Fatalf("put on ignored file: %v", err)
+	}
+	if err := d.Delete("ignored.conf", ""); !errors.Is(err, ErrConflict) {
+		t.Fatalf("delete of ignored file: %v", err)
+	}
+	if b, _ := os.ReadFile(ign); string(b) != "#Kumodo@ignore\n" {
+		t.Fatalf("ignored file changed: %q", b)
+	}
+	os.Remove(ign)
 
 	// Symlinks are listed read-only and never written through
 	target := filepath.Join(t.TempDir(), "target.conf")
