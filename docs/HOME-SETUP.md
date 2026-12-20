@@ -244,11 +244,12 @@ VPN client 10.8.0.3 ──(wg)──► gateway server ──(wg)──► home 
 
 This one uses kernel routing, not the userspace proxy. The agent owns a single
 nftables table, `inet wgforward`, and rewrites it on every change: VPN traffic
-(arriving on `wg0`) may go to the enabled device IPs, and any other VPN traffic to
-the LAN subnets is dropped. Traffic to enabled devices is masqueraded, so LAN devices
-answer the home server and see it as the client. The agent never touches other
-tables. It removes its table when no device is enabled and when it stops, and loads
-it again at start.
+(arriving on `wg0`) may go to the enabled device IPs, and all other forwarded VPN
+traffic is dropped. Traffic to enabled devices is masqueraded, so LAN devices answer
+the home server and see it as the client. The agent never touches other tables.
+The table stays loaded even with no device enabled, and after the agent stops:
+`ip_forward` is on for good, so without the drop every VPN client could reach the
+whole LAN. The agent loads it again at start.
 
 One-time setup:
 
@@ -315,7 +316,7 @@ sudo iptables -I DOCKER-USER -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -
 sudo ufw route allow in on wg0 out on eth0     # ufw
 ```
 
-Our table still drops VPN traffic to the LAN devices you didn't enable.
+Our table still drops VPN traffic to anything you didn't enable.
 
 ## Troubleshooting
 
@@ -343,9 +344,11 @@ original internet client.
 ## Uninstall
 
 ```sh
-systemctl disable --now wgf-home      # also removes its nftables table
+systemctl disable --now wgf-home
 rm /usr/local/bin/wgf-home /etc/systemd/system/wgf-home.service
 rm /etc/sysctl.d/99-wgforward.conf    # ip_forward goes back to off at the next boot
+sysctl -w net.ipv4.ip_forward=0       # off now, before removing the table below
+nft delete table inet wgforward       # if VPN access was used
 rm -r /etc/wgforward /var/lib/wgforward
 systemctl daemon-reload
 ```

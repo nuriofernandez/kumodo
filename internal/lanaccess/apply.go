@@ -14,7 +14,7 @@ import (
 func Apply(ctx context.Context, c Config) error {
 	if _, err := exec.LookPath("nft"); err != nil {
 		if len(c.IPs) == 0 {
-			return nil // nothing to remove without nft
+			return nil // nothing to load; Problems reports the missing nft
 		}
 		return errors.New("nft not found: install nftables")
 	}

@@ -31,18 +31,13 @@ func (a *agent) applyLANAccess(ips []string) {
 		}
 		valid = append(valid, ip.String())
 	}
-	c := lanaccess.Config{IPs: valid}
-	for _, s := range a.subnets {
-		c.LANs = append(c.LANs, s.Net.String())
+	// On failure the previous table stays loaded; the next push retries.
+	iface, err := lanaccess.IfaceOf(net.ParseIP(a.tunnelBind))
+	if err != nil {
+		a.setLANResult(append(errs, "WireGuard interface: "+err.Error()))
+		return
 	}
-	if len(valid) > 0 {
-		iface, err := lanaccess.IfaceOf(net.ParseIP(a.tunnelBind))
-		if err != nil {
-			a.setLANResult(append(errs, "WireGuard interface: "+err.Error()))
-			return
-		}
-		c.WGIface = iface
-	}
+	c := lanaccess.Config{WGIface: iface, IPs: valid}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -53,7 +48,7 @@ func (a *agent) applyLANAccess(ips []string) {
 	switch {
 	case slices.Equal(valid, a.lanApplied):
 	case len(valid) == 0:
-		log.Print("lan access: off, table removed")
+		log.Print("lan access: off, VPN clients can't reach the LAN")
 	default:
 		log.Printf("lan access: VPN clients can reach %s", strings.Join(valid, ", "))
 	}
@@ -75,21 +70,6 @@ func (a *agent) lanStatus() *shared.LANAccessStatus {
 	a.lanMu.Lock()
 	defer a.lanMu.Unlock()
 	return &shared.LANAccessStatus{IPs: append([]string{}, a.lanApplied...), Error: a.lanErr, Problems: lanaccess.Problems()}
-}
-
-// removeLANAccess drops the table on a clean shutdown: no agent, no LAN access.
-// The saved list brings it back at the next start.
-func (a *agent) removeLANAccess() {
-	a.lanMu.Lock()
-	defer a.lanMu.Unlock()
-	if len(a.lanApplied) == 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := lanaccess.Apply(ctx, lanaccess.Config{}); err != nil {
-		log.Printf("lan access: remove: %v", err)
-	}
 }
 
 func (a *agent) handleLANAccess(w http.ResponseWriter, r *http.Request) {

@@ -49,9 +49,11 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
   enabled on the portal's VPN access tab, routed by the home server's kernel. The agent
   owns exactly one nftables table, `inet wgforward`, and rewrites it whole with
   `nft -f -` (atomic) on every push: a forward chain accepts `iifname wg0` to the
-  enabled IPs and drops other wg → LAN subnet traffic, and a nat postrouting chain
-  masquerades traffic to the enabled IPs. Never touch other tables. The table is
-  deleted when the list is empty and on clean shutdown, and restored at boot. It
+  enabled IPs and drops everything else forwarded from `wg0`, and a nat postrouting
+  chain masquerades traffic to the enabled IPs. Never touch other tables. The table
+  is never deleted (empty list = drop only; it outlives the agent, and boot loads it
+  even with nothing saved): `ip_forward` is on for good, so removing it would
+  open the whole LAN to VPN clients. It
   shells out to `nft` so `go.mod` stays dependency-free. DNS from VPN clients to the
   home server's own LAN IP is input traffic, never blocked by this table.
   The gateway server pushes the full list (`PUT /api/lan-access`) after the routes on

@@ -117,7 +117,11 @@ func main() {
 		log.Print("WARNING: no LAN subnets detected; use -subnets")
 	}
 
-	a.loadState()
+	st := a.loadState()
+	a.applyRoutes(st.Routes)
+	// Always, even with nothing saved: ip_forward is on, so the VPN → LAN drop
+	// must be in place before the gateway server's first push.
+	a.applyLANAccess(st.LANAccess)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -159,7 +163,6 @@ func main() {
 		log.Fatal(err)
 	}
 	a.fwd.Close()
-	a.removeLANAccess()
 }
 
 // displayName returns name if set, else the hostname without its domain
@@ -302,15 +305,15 @@ type savedState struct {
 	LANAccess []string       `json:"lan_access"`
 }
 
-func (a *agent) loadState() {
+func (a *agent) loadState() savedState {
+	var st savedState
 	data, err := os.ReadFile(a.statePath)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			log.Printf("load state: %v", err)
 		}
-		return
+		return st
 	}
-	var st savedState
 	if strings.HasPrefix(strings.TrimSpace(string(data)), "[") {
 		err = json.Unmarshal(data, &st.Routes)
 	} else {
@@ -318,11 +321,10 @@ func (a *agent) loadState() {
 	}
 	if err != nil {
 		log.Printf("load state: %v", err)
-		return
+		return savedState{}
 	}
 	log.Printf("restoring %d routes and %d LAN access devices from %s", len(st.Routes), len(st.LANAccess), a.statePath)
-	a.applyRoutes(st.Routes)
-	a.applyLANAccess(st.LANAccess)
+	return st
 }
 
 func (a *agent) saveState() {

@@ -55,12 +55,13 @@ func (a *AgentClient) do(ctx context.Context, method, path string, in, out any) 
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("agent %s %s: %w", method, path, errNoEndpoint)
-	}
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("agent %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
+		body := strings.TrimSpace(string(msg))
+		if resp.StatusCode == http.StatusNotFound {
+			return fmt.Errorf("agent %s %s: %w: %s", method, path, errNoEndpoint, body)
+		}
+		return fmt.Errorf("agent %s %s: %s: %s", method, path, resp.Status, body)
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -96,9 +97,6 @@ func (a *AgentClient) ScanPorts(ctx context.Context, req shared.PortScanRequest)
 }
 
 func (a *AgentClient) PutLANAccess(ctx context.Context, ips []string) (*shared.LANAccessStatus, error) {
-	if ips == nil {
-		ips = []string{}
-	}
 	var st shared.LANAccessStatus
 	err := a.do(ctx, http.MethodPut, "/api/lan-access", ips, &st)
 	if errors.Is(err, errNoEndpoint) {
