@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -19,6 +20,20 @@ var errNoEndpoint = errors.New("404 not found")
 // errAgentTooOld means the agent runs an older wgf-home: users may update one
 // machine before the other.
 var errAgentTooOld = errors.New("the home agent is too old for VPN access: update wgf-home")
+var errAgentTooOldDNS = errors.New("the home agent is too old for Local DNS: update wgf-home")
+
+// agentError is a non-200 answer from the agent. A 404 is errNoEndpoint: the
+// agent is older than the endpoint.
+type agentError struct {
+	msg    string
+	status int
+	body   string
+}
+
+func (e *agentError) Error() string { return e.msg + ": " + e.body }
+func (e *agentError) Is(target error) bool {
+	return target == errNoEndpoint && e.status == http.StatusNotFound
+}
 
 // AgentClient talks to the home agent's API over WireGuard.
 type AgentClient struct {
@@ -57,11 +72,11 @@ func (a *AgentClient) do(ctx context.Context, method, path string, in, out any) 
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		body := strings.TrimSpace(string(msg))
-		if resp.StatusCode == http.StatusNotFound {
-			return fmt.Errorf("agent %s %s: %w: %s", method, path, errNoEndpoint, body)
+		return &agentError{
+			msg:    fmt.Sprintf("agent %s %s: %s", method, path, resp.Status),
+			status: resp.StatusCode,
+			body:   strings.TrimSpace(string(msg)),
 		}
-		return fmt.Errorf("agent %s %s: %s: %s", method, path, resp.Status, body)
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -103,4 +118,28 @@ func (a *AgentClient) PutLANAccess(ctx context.Context, ips []string) (*shared.L
 		return nil, errAgentTooOld
 	}
 	return &st, err
+}
+
+// DNS calls pass JSON through untouched: the agent owns the dnsmasq format.
+
+func (a *AgentClient) DNS(ctx context.Context) (json.RawMessage, error) {
+	return a.dnsCall(ctx, http.MethodGet, "/api/dns", nil)
+}
+
+func (a *AgentClient) PutDNS(ctx context.Context, file string, body json.RawMessage) (json.RawMessage, error) {
+	return a.dnsCall(ctx, http.MethodPut, "/api/dns/"+url.PathEscape(file), body)
+}
+
+func (a *AgentClient) DeleteDNS(ctx context.Context, file string) error {
+	_, err := a.dnsCall(ctx, http.MethodDelete, "/api/dns/"+url.PathEscape(file), nil)
+	return err
+}
+
+func (a *AgentClient) dnsCall(ctx context.Context, method, path string, in any) (json.RawMessage, error) {
+	var out json.RawMessage
+	err := a.do(ctx, method, path, in, &out)
+	if errors.Is(err, errNoEndpoint) {
+		return nil, errAgentTooOldDNS
+	}
+	return out, err
 }

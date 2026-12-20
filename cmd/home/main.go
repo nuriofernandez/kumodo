@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"wgforward/internal/discovery"
+	"wgforward/internal/dnsmasq"
 	"wgforward/internal/forward"
 	"wgforward/internal/shared"
 )
@@ -44,6 +45,7 @@ type agent struct {
 	allowAny   bool
 	started    time.Time
 	fwd        *forward.Manager
+	dns        *dnsmasq.Dir
 
 	mu       sync.Mutex
 	routes   []shared.Route
@@ -69,6 +71,7 @@ func main() {
 	nameFlag := flag.String("name", envOr("WGF_NAME", ""), "display name shown in the portal (default: hostname up to the first dot)")
 	subnetsFlag := flag.String("subnets", envOr("WGF_SUBNETS", ""), "comma-separated LAN CIDRs to scan/allow (default: auto-detect)")
 	allowAny := flag.Bool("allow-any-target", false, "allow forwarding to any IP, not only the LAN subnets and this host")
+	dnsDir := flag.String("dnsmasq-dir", envOr("WGF_DNSMASQ_DIR", "/etc/dnsmasq.d"), "dnsmasq conf-dir managed on the Local DNS tab")
 	scanEvery := flag.Duration("scan-interval", 5*time.Minute, "how often to sweep the LAN for devices (0 disables periodic sweeps)")
 	flag.Parse()
 
@@ -82,6 +85,7 @@ func main() {
 		allowAny:  *allowAny,
 		started:   time.Now(),
 		fwd:       forward.NewManager(),
+		dns:       dnsmasq.NewDir(*dnsDir),
 		invalid:   map[string]string{},
 		devices:   map[string]*shared.Device{},
 	}
@@ -150,6 +154,9 @@ func main() {
 	mux.HandleFunc("POST /api/probe", a.handleProbe)
 	mux.HandleFunc("POST /api/portscan", a.handlePortScan)
 	mux.HandleFunc("PUT /api/lan-access", a.handleLANAccess)
+	mux.HandleFunc("GET /api/dns", a.handleDNS)
+	mux.HandleFunc("PUT /api/dns/{file}", a.handleDNSPut)
+	mux.HandleFunc("DELETE /api/dns/{file}", a.handleDNSDelete)
 
 	srv := &http.Server{Addr: *listen, Handler: a.auth(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

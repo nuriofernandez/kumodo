@@ -143,6 +143,9 @@ func (s *Server) routes(static fs.FS) http.Handler {
 	api.HandleFunc("DELETE /api/rules/{id}", s.handleDeleteRule)
 	api.HandleFunc("POST /api/probe", s.handleProbe)
 	api.HandleFunc("PUT /api/lan-access/{ip}", s.handleLANAccess)
+	api.HandleFunc("GET /api/dns", s.handleDNS)
+	api.HandleFunc("PUT /api/dns/{file}", s.handleDNSPut)
+	api.HandleFunc("DELETE /api/dns/{file}", s.handleDNSDelete)
 	mux.Handle("/api/", s.requireSession(api))
 
 	mux.Handle("/", http.FileServer(http.FS(static)))
