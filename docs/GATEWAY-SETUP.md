@@ -327,7 +327,10 @@ only has to route the LAN subnet to the home peer and pass traffic between peers
 
   With wg-easy, edit the home client and add `192.168.1.0/24` to its server
   allowed IPs (the routes the server sends to this client, not the client's own
-  `AllowedIPs`).
+  `AllowedIPs`). Then run `docker restart wg-easy`: saving in the UI updates the
+  peer but not the route, so until the restart the gateway server sends LAN traffic
+  out its default interface. Check with `ip route get 192.168.1.10` (it should say
+  `dev wg0`).
 
 - **Peer-to-peer forwarding:** wg-easy already allows it (`ip_forward` on and
   `FORWARD` accepting `wg0`). With plain `wg-quick`, set `net.ipv4.ip_forward = 1` in
