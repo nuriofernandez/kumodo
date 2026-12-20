@@ -156,13 +156,28 @@ func TestDir(t *testing.T) {
 		t.Fatalf("status = %+v", st)
 	}
 
-	// Other lines block delete; once they're gone it works
-	if err := d.Delete("local.conf"); !errors.Is(err, ErrConflict) {
+	// A replaced file keeps its mode: it may be another tool's
+	os.Chmod(filepath.Join(dir, "local.conf"), 0o640)
+	if _, err := d.Put("local.conf", st.Files[0].Hash, []Entry{{"nas.home", "192.168.1.11"}}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(filepath.Join(dir, "local.conf")); fi.Mode().Perm() != 0o640 {
+		t.Fatalf("mode = %v, want 0640", fi.Mode().Perm())
+	}
+
+	// Other lines block delete; once they're gone it works, with the current hash only
+	if err := d.Delete("local.conf", d.Status().Files[0].Hash); !errors.Is(err, ErrConflict) {
 		t.Fatalf("delete with other lines: %v", err)
 	}
 	os.WriteFile(filepath.Join(dir, "local.conf"), []byte("address=/nas.home/192.168.1.10\n\n"), 0o644)
-	if err := d.Delete("local.conf"); err != nil {
+	if err := d.Delete("local.conf", f.Hash); !errors.Is(err, ErrConflict) {
+		t.Fatalf("delete with stale hash: %v", err)
+	}
+	if err := d.Delete("local.conf", d.Status().Files[0].Hash); err != nil {
 		t.Fatal(err)
+	}
+	if err := d.Delete("local.conf", "gone"); err != nil {
+		t.Fatalf("delete of a missing file: %v", err)
 	}
 
 	// Symlinks are listed read-only and never written through

@@ -130,8 +130,8 @@ func (a *AgentClient) PutDNS(ctx context.Context, file string, body json.RawMess
 	return a.dnsCall(ctx, http.MethodPut, "/api/dns/"+url.PathEscape(file), body)
 }
 
-func (a *AgentClient) DeleteDNS(ctx context.Context, file string) error {
-	_, err := a.dnsCall(ctx, http.MethodDelete, "/api/dns/"+url.PathEscape(file), nil)
+func (a *AgentClient) DeleteDNS(ctx context.Context, file, hash string) error {
+	_, err := a.dnsCall(ctx, http.MethodDelete, "/api/dns/"+url.PathEscape(file)+"?hash="+url.QueryEscape(hash), nil)
 	return err
 }
 

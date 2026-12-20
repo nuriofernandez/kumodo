@@ -30,7 +30,7 @@ func (a *agent) handleDNSPut(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *agent) handleDNSDelete(w http.ResponseWriter, r *http.Request) {
-	if err := a.dns.Delete(r.PathValue("file")); err != nil {
+	if err := a.dns.Delete(r.PathValue("file"), r.URL.Query().Get("hash")); err != nil {
 		dnsErr(w, err)
 		return
 	}

@@ -747,7 +747,7 @@ async function deleteDNSFile(f) {
   const n = f.entries.length;
   if (!confirm(`Delete ${f.name}${n ? ` and its ${n} entr${n === 1 ? "y" : "ies"}` : ""}?`)) return;
   try {
-    await api("DELETE", "/api/dns/" + encodeURIComponent(f.name));
+    await api("DELETE", "/api/dns/" + encodeURIComponent(f.name) + "?hash=" + encodeURIComponent(f.hash));
     toast("Deleted " + f.name);
   } catch (ex) {
     if (ex instanceof AuthError) return;

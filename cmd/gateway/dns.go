@@ -27,8 +27,15 @@ func (s *Server) handleDNS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDNSPut(w http.ResponseWriter, r *http.Request) {
+	// Not decode(): a file may be as big as the agent allows (1 MiB), well
+	// past the portal's usual 64 KiB body limit.
+	if r.Header.Get("Content-Type") != "application/json" {
+		writeErr(w, http.StatusUnsupportedMediaType, "expected application/json")
+		return
+	}
 	var body json.RawMessage
-	if !decode(w, r, &body) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -44,7 +51,7 @@ func (s *Server) handleDNSPut(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDNSDelete(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if err := s.agent.DeleteDNS(ctx, r.PathValue("file")); err != nil {
+	if err := s.agent.DeleteDNS(ctx, r.PathValue("file"), r.URL.Query().Get("hash")); err != nil {
 		dnsAgentErr(w, err)
 		return
 	}
