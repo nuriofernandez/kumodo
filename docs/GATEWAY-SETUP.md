@@ -10,9 +10,10 @@ Internet ──► gateway server :PUBLIC_PORT ──(wg0)──► home 10.8.0.
              portal on 10.8.0.1:8080 (VPN only)
 ```
 
-The home server dials out to the gateway server, so it works behind CGNAT. All forwarding is
+The home server dials out to the gateway server, so it works behind CGNAT. Port forwarding is
 done in userspace by `wgf-gateway` / `wgf-home`: **no iptables NAT rules and no
-`ip_forward` sysctl are needed** on either machine.
+`ip_forward` sysctl are needed** for it on either machine. Only the optional
+[VPN access to the LAN](#vpn-access-to-the-lan-optional) needs kernel routing.
 
 ## Addresses used in this guide
 
@@ -307,6 +308,38 @@ this works for anything on the gateway server (including Docker containers, whos
 traffic leaves through `wg0` as `10.8.0.1`). The tunnel port stays the same for the
 forward's whole life, but a deleted and recreated forward may get a different one.
 
+### VPN access to the LAN (optional)
+
+VPN clients of this gateway server (your laptop, your phone) can reach chosen home
+LAN devices directly, on every port, through the home server. You pick the devices
+on the portal's **VPN access** tab. The home side does the routing; its setup is in
+[HOME-SETUP.md](HOME-SETUP.md#vpn-access-to-the-lan-optional). Here, the gateway server
+only has to route the LAN subnet to the home peer and pass traffic between peers:
+
+- **Home peer:** add the LAN subnet to its `AllowedIPs`.
+
+  ```ini
+  # Home server
+  [Peer]
+  PublicKey  = <HOME_PUBLIC_KEY>
+  AllowedIPs = 10.8.0.2/32, 192.168.1.0/24
+  ```
+
+  With wg-easy, edit the home client and add `192.168.1.0/24` to its server
+  allowed IPs (the routes the server sends to this client, not the client's own
+  `AllowedIPs`).
+
+- **Peer-to-peer forwarding:** wg-easy already allows it (`ip_forward` on and
+  `FORWARD` accepting `wg0`). With plain `wg-quick`, set `net.ipv4.ip_forward = 1` in
+  `/etc/sysctl.d/` and, with ufw, `ufw route allow in on wg0 out on wg0`.
+
+- **Each VPN client:** add `192.168.1.0/24` to its `AllowedIPs` (wg-easy: the client
+  allowed IPs, unless they are already `0.0.0.0/0`), and optionally
+  `DNS = <home server LAN IP>` to resolve LAN names.
+
+No `gateway.env` setting is involved, and an older home agent just shows "too old"
+on the tab until you update it.
+
 ---
 
 ## Updating
@@ -318,8 +351,11 @@ restarts `wgf-gateway`. Your `gateway.env` is never overwritten. On a fresh mach
 
 ```sh
 git pull
-make gateway-install
+make install        # or make gateway-install
 ```
+
+`make install` reinstalls whichever service this machine has an env file for
+(`/etc/wgforward/gateway.env` and/or `home.env`).
 
 Or build elsewhere and copy the binary:
 

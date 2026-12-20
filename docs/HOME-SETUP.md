@@ -13,7 +13,9 @@ Gateway server (10.8.0.1) ──(wg0)──► this machine 10.8.0.2:4xxxx ─�
 ```
 
 This machine **connects out** to the gateway server, so it works behind CGNAT and needs **no
-port forwarding on your router**, no iptables rules and no `ip_forward` sysctl.
+port forwarding on your router**. Port forwards need no iptables rules and no
+`ip_forward` sysctl; only the optional [VPN access to the LAN](#vpn-access-to-the-lan-optional)
+uses kernel routing.
 
 ## Requirements
 
@@ -178,7 +180,8 @@ forward <id> up: tcp 10.8.0.2:40000 -> 192.168.1.50:443
 
 Within ~15 seconds the gateway server log should report `agent <hostname> (0.1.0) online`.
 
-The service runs as an unprivileged dynamic user. Routes received from the gateway server are
+The service runs as an unprivileged dynamic user with only `CAP_NET_ADMIN`, which
+it uses for [VPN access to the LAN](#vpn-access-to-the-lan-optional). Routes received from the gateway server are
 saved to `/var/lib/wgforward/home.json` and restored on boot, so forwards come back
 even before the gateway server reconnects.
 
@@ -212,8 +215,13 @@ example and asks you to edit it before starting.
 
 ```sh
 git pull
-make home-install
+make install        # or make home-install
 ```
+
+`make install` reinstalls whichever service this machine has an env file for
+(`/etc/wgforward/home.env` and/or `gateway.env`). `make home-install` also installs
+`/etc/sysctl.d/99-wgforward.conf` (`net.ipv4.ip_forward = 1`) and applies it, for
+[VPN access to the LAN](#vpn-access-to-the-lan-optional).
 
 Or build elsewhere and copy the binary:
 
@@ -221,6 +229,93 @@ Or build elsewhere and copy the binary:
 scp bin/wgf-home user@HOME_LAN_IP:/tmp/
 ssh user@HOME_LAN_IP 'sudo install -m 755 /tmp/wgf-home /usr/local/bin/wgf-home && sudo systemctl restart wgf-home'
 ```
+
+## VPN access to the LAN (optional)
+
+Port forwards publish one port to the internet. **VPN access** is for you instead:
+your laptop or phone, connected to the gateway server's WireGuard as a peer, reaches
+the LAN devices you pick in the portal (**VPN access** tab) directly, on every port,
+with nothing exposed to the internet.
+
+```
+VPN client 10.8.0.3 ──(wg)──► gateway server ──(wg)──► home server ──► LAN device 192.168.1.10
+                                                 kernel routing + masquerade
+```
+
+This one uses kernel routing, not the userspace proxy. The agent owns a single
+nftables table, `inet wgforward`, and rewrites it on every change: VPN traffic
+(arriving on `wg0`) may go to the enabled device IPs, and any other VPN traffic to
+the LAN subnets is dropped. Traffic to enabled devices is masqueraded, so LAN devices
+answer the home server and see it as the client. The agent never touches other
+tables. It removes its table when no device is enabled and when it stops, and loads
+it again at start.
+
+One-time setup:
+
+1. **This machine:** `make install` (or `make home-install`). It turns on
+   `net.ipv4.ip_forward` and gives `wgf-home` `CAP_NET_ADMIN` so it can run `nft`.
+   Install nftables if it says `nft` is missing:
+
+   ```sh
+   sudo apt install nftables        # Debian / Ubuntu / Raspberry Pi OS
+   sudo pacman -S nftables          # Arch
+   ```
+
+2. **This machine's `wg0.conf`:** route the whole VPN subnet back through the tunnel,
+   so replies reach the VPN clients. It is still not `0.0.0.0/0`.
+
+   ```ini
+   [Peer]
+   AllowedIPs = 10.8.0.0/24
+   ```
+
+   Then `sudo systemctl restart wg-quick@wg0`.
+
+3. **Gateway server:** add the LAN subnet to the home peer, so the gateway server sends
+   LAN-bound traffic to this machine. See
+   [GATEWAY-SETUP.md](GATEWAY-SETUP.md#vpn-access-to-the-lan-optional).
+
+4. **Each VPN client:** add the LAN subnet to `AllowedIPs` (not needed if it already
+   uses `0.0.0.0/0`). To reach LAN devices by name, also set `DNS` to this machine's
+   LAN IP (see the dnsmasq note below):
+
+   ```ini
+   [Interface]
+   DNS = 192.168.1.2
+
+   [Peer]
+   AllowedIPs = 10.8.0.0/24, 192.168.1.0/24
+   ```
+
+5. **Portal:** open **VPN access** and switch on the devices. The tab shows each
+   device's state, plus anything the agent finds missing (`ip_forward`, `nft`,
+   `CAP_NET_ADMIN`) or an agent too old for the feature.
+
+Check it on this machine with `sudo nft list table inet wgforward`, and from a VPN
+client with `ping 192.168.1.10`.
+
+**DNS with dnsmasq on this machine.** DNS queries to this machine's own LAN IP are
+local traffic, not forwarded, so the agent's table never blocks them, and the home
+server itself always shows as reachable. dnsmasq must still answer them:
+
+- With `interface=eth0` lines, add `interface=wg0`. With `bind-interfaces`, switch to
+  `bind-dynamic`, so dnsmasq still binds `wg0` when it comes up after dnsmasq.
+- `local-service` only answers clients on a directly connected subnet. That includes
+  `10.8.0.0/24` only while this machine's `wg0` has `Address = 10.8.0.2/24` (not `/32`).
+- A host firewall must allow `53/udp` and `53/tcp` in on `wg0`.
+
+**Other firewalls on this machine.** Each nftables/iptables table decides on its own,
+so an accept in ours doesn't override a drop in another one. Docker sets the iptables
+`FORWARD` policy to `DROP`. If Docker or ufw runs here, also allow `wg0` ↔ LAN
+forwarding there, for example:
+
+```sh
+sudo iptables -I DOCKER-USER -i wg0 -j ACCEPT
+sudo iptables -I DOCKER-USER -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+sudo ufw route allow in on wg0 out on eth0     # ufw
+```
+
+Our table still drops VPN traffic to the LAN devices you didn't enable.
 
 ## Troubleshooting
 
@@ -237,6 +332,9 @@ ssh user@HOME_LAN_IP 'sudo install -m 755 /tmp/wgf-home /usr/local/bin/wgf-home 
 | Log: `rejected connection from ...` | Something other than the gateway server (`WGF_GATEWAY_IP`) hit a tunnel port. |
 | Tunnel drops after idle periods | `PersistentKeepalive = 25` missing in `wg0.conf`. |
 | Handshake OK but large transfers stall | Add `MTU = 1380` under `[Interface]` on both sides. |
+| VPN access: "nft not found" / "missing CAP_NET_ADMIN" / "ip_forward is off" | Run `make install` on this machine (and install nftables), then check the tab again. |
+| VPN access: device shows *Reachable* but ping times out | Missing a manual step: this machine's `wg0.conf` `AllowedIPs = 10.8.0.0/24`, the gateway server home peer's LAN subnet, the client's `AllowedIPs`, or another firewall here (Docker, ufw) dropping forwarded traffic. |
+| VPN access: LAN names don't resolve | Client `DNS` not set to this machine's LAN IP, or dnsmasq not listening on `wg0` (see the dnsmasq note). |
 | Devices list empty / no hostnames | Hostnames come from reverse DNS (your router). Devices that never answer ARP won't show. |
 
 Note: LAN devices see connections as coming from this machine's LAN IP, not from the
@@ -245,8 +343,9 @@ original internet client.
 ## Uninstall
 
 ```sh
-systemctl disable --now wgf-home
+systemctl disable --now wgf-home      # also removes its nftables table
 rm /usr/local/bin/wgf-home /etc/systemd/system/wgf-home.service
+rm /etc/sysctl.d/99-wgforward.conf    # ip_forward goes back to off at the next boot
 rm -r /etc/wgforward /var/lib/wgforward
 systemctl daemon-reload
 ```

@@ -41,9 +41,21 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
 - **wgf-home** (`cmd/home`) runs on a LAN machine. It listens on one tunnel port per
   route, bound to its WireGuard IP, and relays traffic to the LAN target. It also
   discovers LAN devices and scans their ports.
-- All forwarding is **userspace TCP/UDP proxying** (`internal/forward`): no
+- All port forwarding is **userspace TCP/UDP proxying** (`internal/forward`): no
   iptables, NAT or `ip_forward`. The downside is that LAN services see the home
   agent as the client IP, not the real client.
+- The one kernel-level exception is **VPN access to the LAN** (`internal/lanaccess`):
+  other WireGuard peers of the gateway server (`10.8.0.0/24`) reach the LAN devices
+  enabled on the portal's VPN access tab, routed by the home server's kernel. The agent
+  owns exactly one nftables table, `inet wgforward`, and rewrites it whole with
+  `nft -f -` (atomic) on every push: a forward chain accepts `iifname wg0` to the
+  enabled IPs and drops other wg → LAN subnet traffic, and a nat postrouting chain
+  masquerades traffic to the enabled IPs. Never touch other tables. The table is
+  deleted when the list is empty and on clean shutdown, and restored at boot. It
+  shells out to `nft` so `go.mod` stays dependency-free. DNS from VPN clients to the
+  home server's own LAN IP is input traffic, never blocked by this table.
+  The gateway server pushes the full list (`PUT /api/lan-access`) after the routes on
+  every sync; a 404 means an older agent, shown as "too old" on the tab.
 - Each rule gets a **tunnel port** from `WGF_TUNNEL_PORTS` (default
   `40000-40999`), allocated by the gateway server and stable for the rule's life. The gateway server
   forwards `public_port → agentWGIP:tunnel_port`; the agent forwards
@@ -52,7 +64,8 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
   listener, and the route still goes to the agent. A reverse proxy on the gateway server
   (e.g. Caddy) points at `agentWGIP:tunnel_port` directly; the agent's source-IP check
   already allows it.
-- The agent persists the last routes it received (`home.json`) and restores them
+- The agent persists the last routes and VPN access list it received (`home.json`,
+  `{routes, lan_access}`; the old bare routes array still loads) and restores them
   at boot, so forwards come back before the gateway server reconnects.
 
 ### Security model
@@ -74,14 +87,18 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
 ```
 cmd/gateway/         main.go (flags), server.go (HTTP API, sync loop, sessions),
                  store.go (rules + saved device names, JSON file), agent.go (agent client),
-                 publicip.go (public IPv4 lookup via https://ipinfo.io/ip at start + every 6h)
+                 publicip.go (public IPv4 lookup via https://ipinfo.io/ip at start + every 6h),
+                 lanaccess.go (VPN access toggle handler + push to the agent)
 cmd/gateway/web/     index.html, app.js, style.css, icon.png (portal, vanilla JS, no build step)
-cmd/home/        main.go (agent: routes, devices, probe, port scan)
+cmd/home/        main.go (agent: routes, devices, probe, port scan, home.json state),
+                 lanaccess.go (validate + apply the VPN access list, status)
+internal/lanaccess nftables ruleset text (Ruleset, table-tested), Apply via `nft -f -`,
+                 host requirement checks (ip_forward, nft, CAP_NET_ADMIN), IfaceOf
 internal/forward  declarative forward manager: Apply(specs) starts/stops/restarts listeners
 internal/discovery LAN subnet detection, ARP table parsing (/proc/net/arp, `arp -an` fallback),
                  subnet sweep (TCP connect to port 9 to fill ARP), reverse DNS, ScanPorts/CommonPorts
 internal/shared  types shared by gateway server and agent (Route, Device, AgentStatus, PortScanRequest...)
-deploy/          systemd units + *.env.example
+deploy/          systemd units, *.env.example, wgf-home.sysctl.conf (ip_forward drop-in)
 docs/            GATEWAY-SETUP.md, HOME-SETUP.md operator guides (keep in sync with code changes)
 ```
 
@@ -92,16 +109,20 @@ dependencies). Keep it that way unless there's a strong reason.
 
 **Agent** (`wgf-home`, bearer token + source IP check):
 `GET /api/status` · `PUT /api/routes` (full desired list) · `GET /api/devices[?scan=1]` ·
-`POST /api/probe {ip,port}` · `POST /api/portscan {ip,full}` (one at a time, 409 if busy).
+`POST /api/probe {ip,port}` · `POST /api/portscan {ip,full}` (one at a time, 409 if busy) ·
+`PUT /api/lan-access` (full list of device IPs; returns `{ips, error, problems}`).
+`GET /api/status` includes the same `lan_access` object.
 
 **Portal** (`wgf-gateway`, session cookie; JSON bodies need `Content-Type: application/json`):
 `POST /api/login|logout` · `GET /api/state` · `GET /api/devices[?scan=1]` ·
 `PUT|DELETE /api/devices/{ip}` (saved name/notes) · `POST /api/devices/{ip}/scan {full}` ·
-`POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/probe`.
+`POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/probe` ·
+`PUT /api/lan-access/{ip} {enabled}`.
 
 `/api/state` returns agent status, rules with live gateway server and home stats, the reserved
 ports, the tunnel range, the version, the detected `public_host`, and `gateway`
-(hostname, start time, listen address, agent URL).
+(hostname, start time, listen address, agent URL), and `lan_access`
+(`enabled` IPs, gateway → agent `error`, the agent's `status`).
 
 When adding a field shared by both binaries, keep the gateway server tolerant of an older
 agent, because users may update one machine before the other. The UI already
@@ -138,8 +159,11 @@ default: hostname up to the first dot), `WGF_TUNNEL_BIND`.
 ```sh
 make build                 # cross-compile both to bin/ (GOOS=linux GOARCH=amd64; override GOARCH=arm64)
 make test                  # go vet + go test
-make gateway-install           # ON the gateway server from a checkout: native build, install binary+unit, restart
-make home-install          # ON the home server: same for wgf-home
+make install               # ON either machine after git pull: runs gateway-install and/or home-install,
+                           # whichever has an /etc/wgforward/*.env
+make gateway-install       # ON the gateway server from a checkout: native build, install binary+unit, restart
+make home-install          # ON the home server: same for wgf-home, plus the ip_forward sysctl drop-in
+                           # and an nft presence hint (for VPN access)
 ```
 
 Install targets never overwrite an existing `/etc/wgforward/*.env`. On the first
@@ -147,6 +171,10 @@ install they create it from the example and stop.
 
 `bin/` and `.idea/` are gitignored. `node --check cmd/gateway/web/app.js` is a quick
 syntax check for the portal.
+
+`nft` can't run on macOS: there the VPN access status reports "needs Linux with
+nftables" and the rest works. To test the nft side, run the linux `wgf-home` in a
+Debian container with `--cap-add NET_ADMIN`, a dummy `wg0` and `nftables` installed.
 
 Local end-to-end test without WireGuard: run both binaries on loopback, e.g.
 `wgf-home -listen 127.0.0.1:17070 -gateway-ip 127.0.0.1 -subnets 127.0.0.0/8 …` and
@@ -160,7 +188,14 @@ as offline.
   bind fails with "cannot assign requested address" and systemd retries every 3s
   (`StartLimitIntervalSec=0`). That error almost always means the tunnel is down.
 - Units run with `DynamicUser`, `ProtectSystem=strict` and `StateDirectory=wgforward`.
-  The gateway server unit gets `CAP_NET_BIND_SERVICE` for ports below 1024.
+  The gateway server unit gets `CAP_NET_BIND_SERVICE` for ports below 1024; the home
+  unit gets `CAP_NET_ADMIN` (ambient and bounding set) so the `nft` it runs can load
+  the VPN access table.
+- VPN access also needs manual steps make can't do (documented in HOME-SETUP and
+  GATEWAY-SETUP): home `wg0.conf` `AllowedIPs = 10.8.0.0/24`, the LAN subnet on the
+  gateway server's home peer, the LAN subnet in each client's `AllowedIPs`, and
+  dnsmasq on `wg0`. Other firewalls on the home server (Docker's `FORWARD DROP`, ufw)
+  can still drop the forwarded traffic: each table decides on its own.
 - WireGuard on the gateway server via a **wg-easy** container must use `network_mode: host`.
   On a bridge network, `wg0` and its IP exist only inside the container. With host
   networking Docker rejects `sysctls:`, so set them on the host instead.
@@ -172,7 +207,7 @@ as offline.
   reply points at the tunnel or the home side.
 
 ## Portal UI conventions
-- Hash routing (`#status`, `#devices`, `#forwards`, `#about`), left sidebar
+- Hash routing (`#status`, `#devices`, `#forwards`, `#lan-access`, `#about`), left sidebar
   (horizontal tab strip under 760px).
 - `renderAll()` re-renders only the visible view. The state polls every 4s and
   devices every 30s.
