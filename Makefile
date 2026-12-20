@@ -4,7 +4,7 @@ GOARCH ?= amd64
 # Use sudo for install steps unless already root.
 SUDO := $(shell [ "$$(id -u)" = 0 ] || echo sudo)
 
-.PHONY: build test clean gateway-install home-install
+.PHONY: build test clean install gateway-install home-install home-system
 build:
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath -ldflags="-s -w" -o bin/wgf-gateway ./cmd/gateway
 	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) go build -trimpath -ldflags="-s -w" -o bin/wgf-home ./cmd/home
@@ -38,10 +38,26 @@ define install_service
 	fi
 endef
 
+# On any machine, after git pull: reinstalls whichever service this machine
+# has an env file for (both, if it runs both).
+install:
+	@found=; \
+	if [ -f /etc/wgforward/gateway.env ]; then found=1; $(MAKE) --no-print-directory gateway-install || exit 1; fi; \
+	if [ -f /etc/wgforward/home.env ]; then found=1; $(MAKE) --no-print-directory home-install || exit 1; fi; \
+	[ -n "$$found" ] || { echo "No /etc/wgforward/gateway.env or home.env yet: run make gateway-install or make home-install first."; exit 1; }
+
 # On the gateway server: make gateway-install
 gateway-install:
 	$(call install_service,gateway)
 
 # On the home server:  make home-install
-home-install:
+home-install: home-system
 	$(call install_service,home)
+
+# Idempotent host setup for VPN access to the LAN: IP forwarding now and at
+# every boot, and a hint when nft is missing (the agent reports it too).
+home-system:
+	$(SUDO) install -m 644 deploy/wgf-home.sysctl.conf /etc/sysctl.d/99-wgforward.conf
+	$(SUDO) sysctl -q -p /etc/sysctl.d/99-wgforward.conf
+	@PATH="$$PATH:/usr/sbin:/sbin"; command -v nft >/dev/null || \
+		echo "Note: nft not found. VPN access to the LAN needs it: sudo apt install nftables (Debian/Ubuntu) or sudo pacman -S nftables (Arch)."

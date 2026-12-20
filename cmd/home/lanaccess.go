@@ -50,8 +50,12 @@ func (a *agent) applyLANAccess(ips []string) {
 		a.setLANResult(append(errs, err.Error()))
 		return
 	}
-	if !slices.Equal(valid, a.lanApplied) {
-		log.Printf("lan access: VPN clients can reach %d device(s): %s", len(valid), strings.Join(valid, ", "))
+	switch {
+	case slices.Equal(valid, a.lanApplied):
+	case len(valid) == 0:
+		log.Print("lan access: off, table removed")
+	default:
+		log.Printf("lan access: VPN clients can reach %s", strings.Join(valid, ", "))
 	}
 	a.lanApplied = valid
 	a.setLANResult(errs)
