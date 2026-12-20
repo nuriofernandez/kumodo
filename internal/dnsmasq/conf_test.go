@@ -59,10 +59,12 @@ func TestIgnored(t *testing.T) {
 	for content, want := range map[string]bool{
 		"#Kumodo@ignore\naddress=/a.home/192.168.1.1\n":    true,
 		"address=/a.home/192.168.1.1\n  #Kumodo@ignore \n": true,
-		"# #Kumodo@ignore\n":                               false,
-		"#Kumodo@ignored\n":                                false,
-		"#kumodo@ignore\n":                                 false,
-		mixed:                                              false,
+		"# Kumodo@ignore\n":  true,
+		"#  Kumodo@ignore\n": false,
+		"# #Kumodo@ignore\n": false,
+		"#Kumodo@ignored\n":  false,
+		"#kumodo@ignore\n":   false,
+		mixed:                false,
 	} {
 		if got := ignored(splitLines(content)); got != want {
 			t.Errorf("ignored(%q) = %v, want %v", content, got, want)

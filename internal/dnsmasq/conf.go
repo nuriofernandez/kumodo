@@ -37,12 +37,15 @@ func parseEntry(l string) (Entry, bool) {
 	return Entry{Domain: domain, IP: ip}, true
 }
 
-// ignoreMarker on a line of its own hides a file from Kumodo: it is not listed,
-// written or deleted.
+// ignoreMarker on a line of its own (also as "# Kumodo@ignore") hides a file
+// from Kumodo: it is not listed, written or deleted.
 const ignoreMarker = "#Kumodo@ignore"
 
 func ignored(lines []string) bool {
-	return slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == ignoreMarker })
+	return slices.ContainsFunc(lines, func(l string) bool {
+		l = strings.TrimSpace(l)
+		return l == ignoreMarker || l == "# Kumodo@ignore"
+	})
 }
 
 func splitLines(content string) []string {

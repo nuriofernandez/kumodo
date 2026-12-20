@@ -66,7 +66,7 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
   stay keep their line, removed lines are reused by added ones, and the rest are
   appended after the last entry. A file with other lines can't be deleted; a
   symlink, non-regular, non-UTF-8 or CRLF file, or one over 1 MiB is read-only.
-  A file with a line that trims to exactly `#Kumodo@ignore` is hidden: left out of
+  A file with a line that trims to exactly `#Kumodo@ignore` or `# Kumodo@ignore` is hidden: left out of
   `GET /api/dns`, and PUT/DELETE on its name are refused with 409.
   Writes are temp file + rename in the same directory (a dotfile, which dnsmasq
   skips). A new file is `0644` and chowned to the directory's owner; a replaced one
