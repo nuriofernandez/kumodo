@@ -170,6 +170,9 @@ func (d *Dir) load(name string) (string, File, fs.FileInfo, error) {
 		return "", File{}, nil, errors.New("not a regular file (symlink?)")
 	}
 	fh, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrPermission) {
+		return "", File{}, nil, errors.New("not readable by the agent")
+	}
 	if err != nil {
 		return "", File{}, nil, err
 	}

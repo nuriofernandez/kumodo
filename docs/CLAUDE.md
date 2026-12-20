@@ -67,8 +67,9 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
   appended after the last entry. A file with other lines can't be deleted; a
   symlink, non-regular, non-UTF-8 or CRLF file, or one over 1 MiB is read-only.
   Writes are temp file + rename in the same directory (a dotfile, which dnsmasq
-  skips), `0644`, chowned to the directory's owner. Each file carries a short
-  content hash; a PUT must send the hash it read (`""` = create only), else 409.
+  skips). A new file is `0644` and chowned to the directory's owner; a replaced one
+  keeps its mode and owner. Each file carries a short content hash; a PUT or
+  DELETE must send the hash it read (PUT `""` = create only), else 409.
   The agent never restarts dnsmasq: the root-side `wgf-dnsmasq-reload.path` unit
   sees the change and its service runs the dnsmasq check (Debian's
   `systemd-helper checkconfig`, which includes `CONFIG_DIR`, or `dnsmasq --test`)
@@ -137,7 +138,7 @@ dependencies). Keep it that way unless there's a strong reason.
 `GET /api/dns` (`{dir, available, error, files: [{name, hash, entries: [{domain, ip}],
 other_lines, read_only}]}`) · `PUT /api/dns/{file} {hash, entries}` (full desired
 entries; 400 invalid, 409 conflict, both with a message for the user) ·
-`DELETE /api/dns/{file}`.
+`DELETE /api/dns/{file}?hash=`.
 `GET /api/status` includes the same `lan_access` object.
 
 **Portal** (`wgf-gateway`, session cookie; JSON bodies need `Content-Type: application/json`):
@@ -145,7 +146,8 @@ entries; 400 invalid, 409 conflict, both with a message for the user) ·
 `PUT|DELETE /api/devices/{ip}` (saved name/notes) · `POST /api/devices/{ip}/scan {full}` ·
 `POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/probe` ·
 `PUT /api/lan-access/{ip} {enabled}` · `GET /api/dns` · `PUT|DELETE /api/dns/{file}`
-(proxied to the agent; 400/409 bodies pass through, an older agent gives
+(proxied to the agent, PUT bodies up to 1 MiB like the agent's, not the usual
+64 KiB; 400/409 bodies pass through, an older agent gives
 `available: false` with a "too old" error).
 
 `/api/state` returns agent status, rules with live gateway server and home stats, the reserved
@@ -225,10 +227,14 @@ as offline.
 - Units run with `DynamicUser`, `ProtectSystem=strict` and `StateDirectory=wgforward`.
   The gateway server unit gets `CAP_NET_BIND_SERVICE` for ports below 1024; the home
   unit gets `CAP_NET_ADMIN` (ambient and bounding set) so the `nft` it runs can load
-  the VPN access table, plus `CAP_DAC_OVERRIDE` + `CAP_CHOWN` with
-  `ReadWritePaths=-/etc/dnsmasq.d` for Local DNS (ProtectSystem keeps the rest
-  read-only; `InaccessiblePaths=` hides shadow, ssh and wireguard keys, since
-  DAC_OVERRIDE also bypasses read permissions).
+  the VPN access table, plus `CAP_CHOWN`, `SupplementaryGroups=wgf-dns` and
+  `ReadWritePaths=-/etc/dnsmasq.d` for Local DNS. `make home-system` creates the
+  static `wgf-dns` group (always: the unit fails without it) and makes the
+  directory `root:wgf-dns 2775`; temp file + rename needs only directory write
+  permission, so no `CAP_DAC_OVERRIDE` (it would read every secret on the host).
+  `PrivateDevices`, `ProtectKernelTunables` and `ProtectControlGroups` close
+  `/dev`, `/sys`, `/proc/sys` and cgroups, which `ProtectSystem=strict` leaves
+  writable.
 - VPN access also needs manual steps make can't do (documented in HOME-SETUP and
   GATEWAY-SETUP): home `wg0.conf` `AllowedIPs = 10.8.0.0/24`, the LAN subnet on the
   gateway server's home peer, the LAN subnet in each client's `AllowedIPs`, and

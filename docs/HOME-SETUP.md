@@ -129,6 +129,7 @@ install -m 755 /tmp/wgf-home /usr/local/bin/wgf-home
 install -m 644 /tmp/wgf-home.service /etc/systemd/system/wgf-home.service
 mkdir -p /etc/wgforward
 install -m 600 /tmp/home.env.example /etc/wgforward/home.env
+groupadd -r wgf-dns    # wgf-home.service needs it (Local DNS, see below)
 ```
 
 ## 6. Configure `/etc/wgforward/home.env`
@@ -328,8 +329,10 @@ Wi-Fi access point's), the portal's **Local DNS** tab manages local names like
 
 `make install` (or `make home-install`) sets it up when dnsmasq is installed:
 
-- `wgf-home` may write `/etc/dnsmasq.d` and nothing else on the system (see the
-  comments in `deploy/wgf-home.service`). Its files are `0644`, owned by root.
+- `/etc/dnsmasq.d` becomes `root:wgf-dns`, mode `2775`, and `wgf-home` runs with
+  the `wgf-dns` group. That lets it add, replace and remove files there, and write
+  nowhere else on the system (see the comments in `deploy/wgf-home.service`). New
+  files are `0644`, owned by root; an edited file keeps its owner and mode.
 - `wgf-dnsmasq-reload.path` watches the directory. On every change,
   `wgf-dnsmasq-reload.service` checks the config and restarts dnsmasq only if the
   check passes, so a broken file never takes DNS down. The agent itself can't
@@ -345,7 +348,9 @@ conf-dir=/etc/dnsmasq.d/,*.conf
 Other tools may keep their own files there. Lines that aren't `address=` entries
 (comments, `interface=`, `dhcp-range=`…) are kept as they are and in place; the
 card only counts them. A file with such lines can't be deleted from the portal.
-Symlinks and files that aren't plain text are shown read-only.
+Symlinks, files that aren't plain text and files the agent can't read are shown
+read-only. A tool that regenerates its own files may drop entries you add to
+them, so keep your names in a file of your own (**New file**).
 
 To use another directory, set `WGF_DNSMASQ_DIR` in `home.env`, and change
 `ReadWritePaths=` in `wgf-home.service` and `PathChanged=` in
@@ -386,6 +391,8 @@ sysctl -w net.ipv4.ip_forward=0       # off now, before removing the table below
 nft delete table inet wgforward       # if VPN access was used
 systemctl disable --now wgf-dnsmasq-reload.path   # if Local DNS was set up
 rm /etc/systemd/system/wgf-dnsmasq-reload.*
+chgrp root /etc/dnsmasq.d && chmod 755 /etc/dnsmasq.d
+groupdel wgf-dns
 rm -r /etc/wgforward /var/lib/wgforward
 systemctl daemon-reload
 ```

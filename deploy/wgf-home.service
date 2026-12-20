@@ -17,17 +17,22 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 # VPN access to the LAN: the agent runs nft to load its own table (inet wgforward).
-# Local DNS: the agent writes root-owned files in the root-owned /etc/dnsmasq.d.
-# CAP_DAC_OVERRIDE lets it, and ProtectSystem=strict keeps everything else
-# read-only, so it can only write that directory and its state directory.
-# CAP_CHOWN gives its new files to root: a file left to the dynamic user
-# could be edited by whichever service gets that UID next.
-# CAP_DAC_OVERRIDE also bypasses read permissions, so the host's secrets are
-# hidden from it. The "-" skips paths that don't exist (no dnsmasq installed).
+# Local DNS: the agent writes the files in /etc/dnsmasq.d.
+# make home-system gives that directory to the static group wgf-dns (mode 2775).
+# Writes are temp file + rename, which need write permission on the directory
+# only, never on the files, so no DAC override (which would also read every
+# secret on the host). CAP_CHOWN gives new files to root and keeps a replaced
+# file's owner: a file left to the dynamic user could be edited by whichever
+# service gets that UID next.
 ReadWritePaths=-/etc/dnsmasq.d
-InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/ssh -/etc/wireguard
-AmbientCapabilities=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_CHOWN
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_CHOWN
+SupplementaryGroups=wgf-dns
+AmbientCapabilities=CAP_NET_ADMIN CAP_CHOWN
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_CHOWN
+# ProtectSystem=strict leaves /dev, /sys and /proc/sys writable; with CAP_CHOWN
+# the agent could take a disk's device node. It needs none of them.
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
 LimitNOFILE=65536
 Restart=always
 RestartSec=3

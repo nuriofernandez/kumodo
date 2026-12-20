@@ -56,15 +56,17 @@ home-install: home-system
 
 # Idempotent host setup for VPN access to the LAN: IP forwarding now and at
 # every boot, and a hint when nft is missing (the agent reports it too).
-# Then, if dnsmasq is installed, Local DNS: the conf-dir and the root-side
+# Then Local DNS: the wgf-dns group always (wgf-home.service names it), and if
+# dnsmasq is installed, its conf-dir writable by that group plus the root-side
 # units that check and restart dnsmasq whenever the agent changes a file.
 home-system:
 	$(SUDO) install -m 644 deploy/wgf-home.sysctl.conf /etc/sysctl.d/99-wgforward.conf
 	$(SUDO) sysctl -q -p /etc/sysctl.d/99-wgforward.conf
 	@PATH="$$PATH:/usr/sbin:/sbin"; command -v nft >/dev/null || \
 		echo "Note: nft not found. VPN access to the LAN needs it: sudo apt install nftables (Debian/Ubuntu) or sudo pacman -S nftables (Arch)."
+	@PATH="$$PATH:/usr/sbin:/sbin"; getent group wgf-dns >/dev/null || $(SUDO) groupadd -r wgf-dns
 	@PATH="$$PATH:/usr/sbin:/sbin"; if command -v dnsmasq >/dev/null; then \
-		$(SUDO) install -d -m 755 /etc/dnsmasq.d && \
+		$(SUDO) install -d -m 2775 -o root -g wgf-dns /etc/dnsmasq.d && \
 		$(SUDO) install -m 644 deploy/wgf-dnsmasq-reload.path deploy/wgf-dnsmasq-reload.service /etc/systemd/system/ && \
 		$(SUDO) systemctl daemon-reload && \
 		$(SUDO) systemctl enable --now wgf-dnsmasq-reload.path || exit 1; \
