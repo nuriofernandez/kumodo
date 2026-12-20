@@ -8,8 +8,10 @@ the right device on your LAN. It works behind CGNAT, and no router configuration
 
 # Screenshots
 
-<img width="1376" height="768" alt="image" src="https://i.imgur.com/yLjcako.png" />
+<img width="1376" height="768" alt="Status" src=".github/documentation/portal-status.png" />
 
-<img width="1376" height="768" alt="image" src="https://i.imgur.com/gwsEO7e.png" />
+<img width="1376" height="768" alt="Devices" src=".github/documentation/portal-devices.png" />
 
-<img width="1376" height="768" alt="image" src="https://i.imgur.com/AGfRgeA.png" />
+<img width="1376" height="768" alt="Port forwards" src=".github/documentation/portal-forwards.png" />
+
+<img width="1376" height="768" alt="VPN access" src=".github/documentation/portal-lan-access.png" />
