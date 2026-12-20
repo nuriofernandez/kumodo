@@ -76,6 +76,17 @@ type AgentStatus struct {
 	Subnets  []string      `json:"subnets"`
 	LastScan time.Time     `json:"last_scan"`
 	Routes   []RouteStatus `json:"routes"`
+
+	// Nil from agents that predate LAN access.
+	LANAccess *LANAccessStatus `json:"lan_access,omitempty"`
+}
+
+// LANAccessStatus is the agent's kernel routing from VPN clients to LAN
+// devices (PUT /api/lan-access with the full list of device IPs).
+type LANAccessStatus struct {
+	IPs      []string `json:"ips"`                // in the live nftables table
+	Error    string   `json:"error,omitempty"`    // last apply failure or rejected IPs
+	Problems []string `json:"problems,omitempty"` // unmet host requirements
 }
 
 type ProbeRequest struct {

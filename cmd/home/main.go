@@ -53,6 +53,11 @@ type agent struct {
 	scanMu   sync.Mutex
 
 	portScanMu sync.Mutex // one on-demand port scan at a time
+
+	lanMu      sync.Mutex // held while nft runs, so applies never interleave
+	lanIPs     []string   // as received, persisted
+	lanApplied []string   // in the live table
+	lanErr     string
 }
 
 func main() {
@@ -140,6 +145,7 @@ func main() {
 	mux.HandleFunc("GET /api/devices", a.handleDevices)
 	mux.HandleFunc("POST /api/probe", a.handleProbe)
 	mux.HandleFunc("POST /api/portscan", a.handlePortScan)
+	mux.HandleFunc("PUT /api/lan-access", a.handleLANAccess)
 
 	srv := &http.Server{Addr: *listen, Handler: a.auth(mux), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
@@ -153,6 +159,7 @@ func main() {
 		log.Fatal(err)
 	}
 	a.fwd.Close()
+	a.removeLANAccess()
 }
 
 // displayName returns name if set, else the hostname without its domain
@@ -260,7 +267,7 @@ func (a *agent) handleRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.applyRoutes(routes)
-	a.saveState(routes)
+	a.saveState()
 	a.handleStatus(w, r)
 }
 
@@ -270,6 +277,7 @@ func (a *agent) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	for _, s := range a.subnets {
 		st.Subnets = append(st.Subnets, s.Net.String())
 	}
+	st.LANAccess = a.lanStatus()
 	live := a.fwd.Status()
 	a.mu.Lock()
 	st.LastScan = a.lastScan
@@ -287,6 +295,13 @@ func (a *agent) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, st)
 }
 
+// savedState is home.json. Agents before LAN access saved only the routes
+// array, which loadState still reads.
+type savedState struct {
+	Routes    []shared.Route `json:"routes"`
+	LANAccess []string       `json:"lan_access"`
+}
+
 func (a *agent) loadState() {
 	data, err := os.ReadFile(a.statePath)
 	if err != nil {
@@ -295,17 +310,29 @@ func (a *agent) loadState() {
 		}
 		return
 	}
-	var routes []shared.Route
-	if err := json.Unmarshal(data, &routes); err != nil {
+	var st savedState
+	if strings.HasPrefix(strings.TrimSpace(string(data)), "[") {
+		err = json.Unmarshal(data, &st.Routes)
+	} else {
+		err = json.Unmarshal(data, &st)
+	}
+	if err != nil {
 		log.Printf("load state: %v", err)
 		return
 	}
-	log.Printf("restoring %d routes from %s", len(routes), a.statePath)
-	a.applyRoutes(routes)
+	log.Printf("restoring %d routes and %d LAN access devices from %s", len(st.Routes), len(st.LANAccess), a.statePath)
+	a.applyRoutes(st.Routes)
+	a.applyLANAccess(st.LANAccess)
 }
 
-func (a *agent) saveState(routes []shared.Route) {
-	data, _ := json.MarshalIndent(routes, "", "  ")
+func (a *agent) saveState() {
+	a.mu.Lock()
+	st := savedState{Routes: a.routes}
+	a.mu.Unlock()
+	a.lanMu.Lock()
+	st.LANAccess = a.lanIPs
+	a.lanMu.Unlock()
+	data, _ := json.MarshalIndent(st, "", "  ")
 	if err := writeFileAtomic(a.statePath, data); err != nil {
 		log.Printf("save state: %v", err)
 	}
