@@ -15,3 +15,5 @@ the right device on your LAN. It works behind CGNAT, and no router configuration
 <img width="1376" height="768" alt="Port forwards" src=".github/documentation/portal-forwards.png" />
 
 <img width="1376" height="768" alt="VPN access" src=".github/documentation/portal-lan-access.png" />
+
+<img width="1376" height="768" alt="Local DNS" src=".github/documentation/portal-dns.png" />

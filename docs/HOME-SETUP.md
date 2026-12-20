@@ -318,6 +318,39 @@ sudo ufw route allow in on wg0 out on eth0     # ufw
 
 Our table still drops VPN traffic to anything you didn't enable.
 
+## Local DNS (optional)
+
+If dnsmasq runs on this machine (for example as the LAN's DNS server, or as the
+Wi-Fi access point's), the portal's **Local DNS** tab manages local names like
+`nas.home`. Each `.conf` file in `/etc/dnsmasq.d` is a card, and each entry is an
+`address=/nas.home/192.168.1.10` line, which also answers for every subdomain
+(`photos.nas.home`).
+
+`make install` (or `make home-install`) sets it up when dnsmasq is installed:
+
+- `wgf-home` may write `/etc/dnsmasq.d` and nothing else on the system (see the
+  comments in `deploy/wgf-home.service`). Its files are `0644`, owned by root.
+- `wgf-dnsmasq-reload.path` watches the directory. On every change,
+  `wgf-dnsmasq-reload.service` checks the config and restarts dnsmasq only if the
+  check passes, so a broken file never takes DNS down. The agent itself can't
+  restart anything. See what happened with `journalctl -u wgf-dnsmasq-reload`.
+
+dnsmasq must read the directory. Debian and Ubuntu do it by default. On Arch,
+uncomment this in `/etc/dnsmasq.conf` (the install prints a note when it's missing):
+
+```ini
+conf-dir=/etc/dnsmasq.d/,*.conf
+```
+
+Other tools may keep their own files there. Lines that aren't `address=` entries
+(comments, `interface=`, `dhcp-range=`…) are kept as they are and in place; the
+card only counts them. A file with such lines can't be deleted from the portal.
+Symlinks and files that aren't plain text are shown read-only.
+
+To use another directory, set `WGF_DNSMASQ_DIR` in `home.env`, and change
+`ReadWritePaths=` in `wgf-home.service` and `PathChanged=` in
+`wgf-dnsmasq-reload.path` to match.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -336,6 +369,8 @@ Our table still drops VPN traffic to anything you didn't enable.
 | VPN access: "nft not found" / "missing CAP_NET_ADMIN" / "ip_forward is off" | Run `make install` on this machine (and install nftables), then check the tab again. |
 | VPN access: device shows *Reachable* but ping times out | Missing a manual step: this machine's `wg0.conf` `AllowedIPs = 10.8.0.0/24`, the gateway server home peer's LAN subnet, the client's `AllowedIPs`, or another firewall here (Docker, ufw) dropping forwarded traffic. |
 | VPN access: LAN names don't resolve | Client `DNS` not set to this machine's LAN IP, or dnsmasq not listening on `wg0` (see the dnsmasq note). |
+| Local DNS: "does not exist: is dnsmasq installed?" | Install dnsmasq, then `make install` again. |
+| Local DNS: a saved name doesn't resolve | `journalctl -u wgf-dnsmasq-reload` shows whether the check failed; on Arch, check the `conf-dir` line. |
 | Devices list empty / no hostnames | Hostnames come from reverse DNS (your router). Devices that never answer ARP won't show. |
 
 Note: LAN devices see connections as coming from this machine's LAN IP, not from the
@@ -349,6 +384,8 @@ rm /usr/local/bin/wgf-home /etc/systemd/system/wgf-home.service
 rm /etc/sysctl.d/99-wgforward.conf    # ip_forward goes back to off at the next boot
 sysctl -w net.ipv4.ip_forward=0       # off now, before removing the table below
 nft delete table inet wgforward       # if VPN access was used
+systemctl disable --now wgf-dnsmasq-reload.path   # if Local DNS was set up
+rm /etc/systemd/system/wgf-dnsmasq-reload.*
 rm -r /etc/wgforward /var/lib/wgforward
 systemctl daemon-reload
 ```

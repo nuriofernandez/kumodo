@@ -58,6 +58,23 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
   home server's own LAN IP is input traffic, never blocked by this table.
   The gateway server pushes the full list (`PUT /api/lan-access`) after the routes on
   every sync; a 404 means an older agent, shown as "too old" on the tab.
+- **Local DNS** (`internal/dnsmasq`): the agent edits `address=/<domain>/<ip>` lines
+  in the `.conf` files of dnsmasq's conf-dir (`WGF_DNSMASQ_DIR`, default
+  `/etc/dnsmasq.d`); other tools (e.g. an access point) may own files there too.
+  Only lines in exactly the canonical form (lowercase domain, canonical IP) are
+  entries; every other line is kept verbatim and in place. On a PUT, entries that
+  stay keep their line, removed lines are reused by added ones, and the rest are
+  appended after the last entry. A file with other lines can't be deleted; a
+  symlink, non-regular, non-UTF-8 or CRLF file, or one over 1 MiB is read-only.
+  Writes are temp file + rename in the same directory (a dotfile, which dnsmasq
+  skips), `0644`, chowned to the directory's owner. Each file carries a short
+  content hash; a PUT must send the hash it read (`""` = create only), else 409.
+  The agent never restarts dnsmasq: the root-side `wgf-dnsmasq-reload.path` unit
+  sees the change and its service runs the dnsmasq check (Debian's
+  `systemd-helper checkconfig`, which includes `CONFIG_DIR`, or `dnsmasq --test`)
+  before `systemctl try-restart dnsmasq`, so a bad config never takes DNS down.
+  Unchanged content is not rewritten, since every write restarts dnsmasq. A 404 from
+  an older agent shows as "too old" on the tab.
 - Each rule gets a **tunnel port** from `WGF_TUNNEL_PORTS` (default
   `40000-40999`), allocated by the gateway server and stable for the rule's life. The gateway server
   forwards `public_port → agentWGIP:tunnel_port`; the agent forwards
@@ -90,17 +107,21 @@ Internet ──► gateway server :PUBLIC_PORT ──(WireGuard)──► home W
 cmd/gateway/         main.go (flags), server.go (HTTP API, sync loop, sessions),
                  store.go (rules + saved device names, JSON file), agent.go (agent client),
                  publicip.go (public IPv4 lookup via https://ipinfo.io/ip at start + every 6h),
-                 lanaccess.go (VPN access toggle handler + push to the agent)
+                 lanaccess.go (VPN access toggle handler + push to the agent),
+                 dns.go (Local DNS proxy to the agent)
 cmd/gateway/web/     index.html, app.js, style.css, icon.png (portal, vanilla JS, no build step)
 cmd/home/        main.go (agent: routes, devices, probe, port scan, home.json state),
-                 lanaccess.go (validate + apply the VPN access list, status)
+                 lanaccess.go (validate + apply the VPN access list, status),
+                 dns.go (Local DNS handlers)
+internal/dnsmasq conf-dir files: parse/edit `address=` entries keeping other lines (conf.go),
+                 name/domain/IP validation, safe load and atomic write (dir.go)
 internal/lanaccess nftables ruleset text (Ruleset, table-tested), Apply via `nft -f -`,
                  host requirement checks (ip_forward, nft, CAP_NET_ADMIN), IfaceOf
 internal/forward  declarative forward manager: Apply(specs) starts/stops/restarts listeners
 internal/discovery LAN subnet detection, ARP table parsing (/proc/net/arp, `arp -an` fallback),
                  subnet sweep (TCP connect to port 9 to fill ARP), reverse DNS, ScanPorts/CommonPorts
 internal/shared  types shared by gateway server and agent (Route, Device, AgentStatus, PortScanRequest...)
-deploy/          systemd units, *.env.example, wgf-home.sysctl.conf (ip_forward drop-in)
+deploy/          systemd units (incl. wgf-dnsmasq-reload.path/.service), *.env.example, wgf-home.sysctl.conf (ip_forward drop-in)
 docs/            GATEWAY-SETUP.md, HOME-SETUP.md operator guides (keep in sync with code changes)
 ```
 
@@ -113,13 +134,19 @@ dependencies). Keep it that way unless there's a strong reason.
 `GET /api/status` · `PUT /api/routes` (full desired list) · `GET /api/devices[?scan=1]` ·
 `POST /api/probe {ip,port}` · `POST /api/portscan {ip,full}` (one at a time, 409 if busy) ·
 `PUT /api/lan-access` (full list of device IPs; returns `{ips, error, problems}`).
+`GET /api/dns` (`{dir, available, error, files: [{name, hash, entries: [{domain, ip}],
+other_lines, read_only}]}`) · `PUT /api/dns/{file} {hash, entries}` (full desired
+entries; 400 invalid, 409 conflict, both with a message for the user) ·
+`DELETE /api/dns/{file}`.
 `GET /api/status` includes the same `lan_access` object.
 
 **Portal** (`wgf-gateway`, session cookie; JSON bodies need `Content-Type: application/json`):
 `POST /api/login|logout` · `GET /api/state` · `GET /api/devices[?scan=1]` ·
 `PUT|DELETE /api/devices/{ip}` (saved name/notes) · `POST /api/devices/{ip}/scan {full}` ·
 `POST /api/rules` · `PUT|DELETE /api/rules/{id}` · `POST /api/probe` ·
-`PUT /api/lan-access/{ip} {enabled}`.
+`PUT /api/lan-access/{ip} {enabled}` · `GET /api/dns` · `PUT|DELETE /api/dns/{file}`
+(proxied to the agent; 400/409 bodies pass through, an older agent gives
+`available: false` with a "too old" error).
 
 `/api/state` returns agent status, rules with live gateway server and home stats, the reserved
 ports, the tunnel range, the version, the detected `public_host`, and `gateway`
@@ -154,7 +181,8 @@ The public IP is always auto-detected; there is intentionally no setting for it.
 Home: `WGF_TOKEN`, `WGF_LISTEN` (API and tunnel bind, default `10.8.0.2:7070`),
 `WGF_GATEWAY_IP`, `WGF_STATE`, `WGF_SUBNETS` (default: auto-detect private IPv4 on
 physical interfaces; ignores wg/docker/veth/tailscale…), `WGF_NAME` (display name,
-default: hostname up to the first dot), `WGF_TUNNEL_BIND`.
+default: hostname up to the first dot), `WGF_TUNNEL_BIND`, `WGF_DNSMASQ_DIR` (default
+`/etc/dnsmasq.d`; also change `ReadWritePaths=` and the path unit if you change it).
 
 ## Build, test, deploy
 
@@ -165,7 +193,8 @@ make install               # ON either machine after git pull: runs gateway-inst
                            # whichever has an /etc/wgforward/*.env
 make gateway-install       # ON the gateway server from a checkout: native build, install binary+unit, restart
 make home-install          # ON the home server: same for wgf-home, plus the ip_forward sysctl drop-in
-                           # and an nft presence hint (for VPN access)
+                           # and an nft presence hint (for VPN access); if dnsmasq is
+                           # installed, the Local DNS reload path unit
 ```
 
 Install targets never overwrite an existing `/etc/wgforward/*.env`. On the first
@@ -177,6 +206,10 @@ syntax check for the portal.
 `nft` can't run on macOS: there the VPN access status reports "needs Linux with
 nftables" and the rest works. To test the nft side, run the linux `wgf-home` in a
 Debian container with `--cap-add NET_ADMIN`, a dummy `wg0` and `nftables` installed.
+To test Local DNS with its units, boot a Debian container with systemd as PID 1
+(`--privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw`, `/sbin/init`)
+with dnsmasq installed, run `make home-system`, install the unit and a linux
+`wgf-home`, then PUT entries with curl and `dig @127.0.0.1`.
 
 Local end-to-end test without WireGuard: run both binaries on loopback, e.g.
 `wgf-home -listen 127.0.0.1:17070 -gateway-ip 127.0.0.1 -subnets 127.0.0.0/8 …` and
@@ -192,7 +225,10 @@ as offline.
 - Units run with `DynamicUser`, `ProtectSystem=strict` and `StateDirectory=wgforward`.
   The gateway server unit gets `CAP_NET_BIND_SERVICE` for ports below 1024; the home
   unit gets `CAP_NET_ADMIN` (ambient and bounding set) so the `nft` it runs can load
-  the VPN access table.
+  the VPN access table, plus `CAP_DAC_OVERRIDE` + `CAP_CHOWN` with
+  `ReadWritePaths=-/etc/dnsmasq.d` for Local DNS (ProtectSystem keeps the rest
+  read-only; `InaccessiblePaths=` hides shadow, ssh and wireguard keys, since
+  DAC_OVERRIDE also bypasses read permissions).
 - VPN access also needs manual steps make can't do (documented in HOME-SETUP and
   GATEWAY-SETUP): home `wg0.conf` `AllowedIPs = 10.8.0.0/24`, the LAN subnet on the
   gateway server's home peer, the LAN subnet in each client's `AllowedIPs`, and
@@ -209,10 +245,11 @@ as offline.
   reply points at the tunnel or the home side.
 
 ## Portal UI conventions
-- Hash routing (`#status`, `#devices`, `#forwards`, `#lan-access`, `#about`), left sidebar
+- Hash routing (`#status`, `#devices`, `#forwards`, `#lan-access`, `#dns`, `#about`), left sidebar
   (horizontal tab strip under 760px).
 - `renderAll()` re-renders only the visible view. The state polls every 4s and
-  devices every 30s.
+  devices every 30s. `#dns` loads on open and after each change only, never on the
+  poll, so a half-typed entry survives.
 - Build DOM with the `h("tag.class", attrs, ...children)` helper. Children are
   text nodes, so never use `innerHTML` with data.
 - Port forwards are created and edited only on the Port forwards tab. Other tabs
