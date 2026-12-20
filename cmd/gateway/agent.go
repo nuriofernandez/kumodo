@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,12 @@ import (
 
 	"wgforward/internal/shared"
 )
+
+var errNoEndpoint = errors.New("404 not found")
+
+// errAgentTooOld means the agent runs an older wgf-home: users may update one
+// machine before the other.
+var errAgentTooOld = errors.New("the home agent is too old for VPN access: update wgf-home")
 
 // AgentClient talks to the home agent's API over WireGuard.
 type AgentClient struct {
@@ -48,6 +55,9 @@ func (a *AgentClient) do(ctx context.Context, method, path string, in, out any) 
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("agent %s %s: %w", method, path, errNoEndpoint)
+	}
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("agent %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(msg)))
@@ -83,4 +93,16 @@ func (a *AgentClient) Probe(ctx context.Context, req shared.ProbeRequest) (*shar
 func (a *AgentClient) ScanPorts(ctx context.Context, req shared.PortScanRequest) (*shared.Device, error) {
 	var d shared.Device
 	return &d, a.do(ctx, http.MethodPost, "/api/portscan", req, &d)
+}
+
+func (a *AgentClient) PutLANAccess(ctx context.Context, ips []string) (*shared.LANAccessStatus, error) {
+	if ips == nil {
+		ips = []string{}
+	}
+	var st shared.LANAccessStatus
+	err := a.do(ctx, http.MethodPut, "/api/lan-access", ips, &st)
+	if errors.Is(err, errNoEndpoint) {
+		return nil, errAgentTooOld
+	}
+	return &st, err
 }

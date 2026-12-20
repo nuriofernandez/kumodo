@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,8 +38,9 @@ type SavedDevice struct {
 }
 
 type state struct {
-	Rules   []Rule                 `json:"rules"`
-	Devices map[string]SavedDevice `json:"devices"`
+	Rules     []Rule                 `json:"rules"`
+	Devices   map[string]SavedDevice `json:"devices"`
+	LANAccess []string               `json:"lan_access"` // device IPs VPN clients may reach
 }
 
 type Store struct {
@@ -213,5 +215,28 @@ func (s *Store) DeleteDevice(ip string) error {
 		return errNotFound
 	}
 	delete(s.st.Devices, ip)
+	return s.save()
+}
+
+func (s *Store) LANAccess() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string{}, s.st.LANAccess...)
+}
+
+// SetLANAccess enables or disables VPN access to one LAN device.
+func (s *Store) SetLANAccess(ip string, enabled bool) error {
+	parsed := net.ParseIP(ip).To4()
+	if parsed == nil {
+		return invalid("invalid IPv4 address")
+	}
+	ip = parsed.String()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	list := slices.DeleteFunc(s.st.LANAccess, func(v string) bool { return v == ip })
+	if enabled {
+		list = append(list, ip)
+	}
+	s.st.LANAccess = list
 	return s.save()
 }

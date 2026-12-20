@@ -52,6 +52,8 @@ type Server struct {
 	lastErr     string
 	detectedIP  string
 	devCache    []shared.Device
+	lanStatus   *shared.LANAccessStatus
+	lanErr      string
 }
 
 // ---- sync with agent ----
@@ -105,19 +107,22 @@ func (s *Server) syncOnce(ctx context.Context) {
 	st, err := s.agent.PutRoutes(cctx, routes)
 
 	s.amu.Lock()
-	defer s.amu.Unlock()
 	if err != nil {
 		if s.agentOnline || s.lastErr == "" {
 			log.Printf("agent sync failed: %v", err)
 		}
 		s.agentOnline = false
 		s.lastErr = err.Error()
+		s.amu.Unlock()
 		return
 	}
 	if !s.agentOnline {
 		log.Printf("agent %s (%s, %s) online", st.Name, st.Hostname, st.Version)
 	}
 	s.agentOnline, s.agentStatus, s.lastSync, s.lastErr = true, st, time.Now(), ""
+	s.amu.Unlock()
+
+	s.syncLANAccess(cctx)
 }
 
 // ---- HTTP plumbing ----
@@ -137,6 +142,7 @@ func (s *Server) routes(static fs.FS) http.Handler {
 	api.HandleFunc("PUT /api/rules/{id}", s.handleSaveRule)
 	api.HandleFunc("DELETE /api/rules/{id}", s.handleDeleteRule)
 	api.HandleFunc("POST /api/probe", s.handleProbe)
+	api.HandleFunc("PUT /api/lan-access/{ip}", s.handleLANAccess)
 	mux.Handle("/api/", s.requireSession(api))
 
 	mux.Handle("/", http.FileServer(http.FS(static)))
@@ -289,6 +295,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	s.amu.Lock()
 	pubAddr := s.detectedIP
+	lan := map[string]any{"enabled": s.store.LANAccess(), "error": s.lanErr, "status": s.lanStatus}
 	s.amu.Unlock()
 	reserved := []int{}
 	for p := range s.reserved {
@@ -297,6 +304,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	sort.Ints(reserved)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"agent":        agent,
+		"lan_access":   lan,
 		"rules":        views,
 		"public_host":  pubAddr,
 		"reserved":     reserved,
