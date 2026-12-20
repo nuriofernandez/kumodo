@@ -306,6 +306,10 @@ td .actions-cell { display: inline-flex; gap: 6px; align-items: center; }
 .switch input:checked + span { background: var(--ok); }
 .switch input:checked + span::before { transform: translateX(14px); }
 
+/* ---------- VPN access ---------- */
+.lan-intro { margin: 0 0 14px; }
+.lan-issues { margin-bottom: 14px; }
+
 /* ---------- about ---------- */
 .about-hero { display: flex; gap: 20px; align-items: flex-start; }
 .about-hero p { margin: 0 0 8px; }

@@ -126,6 +126,21 @@ const agentHost = () => new URL(state.data.gateway.agent).hostname;
 const ruleAddr = (r) => r.public_port ? `${state.data.public_host || ""}:${r.public_port}` : `${agentHost()}:${r.tunnel_port}`;
 const ruleStats = (r) => (r.gateway || r.home || {}).stats;
 
+// LAN access: older gateways send no lan_access, older agents no status.lan_access.
+const lan = () => (state.data && state.data.lan_access) || { enabled: [], error: "", status: null };
+const lanEnabled = () => lan().enabled || [];
+
+// lanProblems lists what keeps VPN access from working, so the tab shows readiness before anything is enabled.
+function lanProblems() {
+  const l = lan();
+  if (!state.data.agent.online) return [];
+  if (l.error) return [{ text: "the home agent did not take the device list", detail: l.error }];
+  const st = l.status || {};
+  const out = (st.problems || []).map((p) => ({ text: "home server not ready", detail: p }));
+  if (st.error) out.push({ text: "some devices are not reachable", detail: st.error });
+  return out;
+}
+
 // ---------- derived status ----------
 
 function totals() {
@@ -154,6 +169,7 @@ function issues() {
     const dev = deviceByIP(r.target_ip);
     if (dev && !dev.online && d.agent.online) out.push({ level: "warn", text: `“${r.name}”: target ${r.target_ip} (${deviceLabel(dev) || "device"}) looks offline`, rule: r.id });
   }
+  if (lanEnabled().length) for (const p of lanProblems()) out.push({ level: "warn", text: "VPN access: " + p.text, detail: p.detail, lan: true });
   if (state.devicesError) out.push({ level: "warn", text: "Device list is cached", detail: state.devicesError });
   return out;
 }
@@ -201,7 +217,7 @@ $("#logout").addEventListener("click", async () => {
 
 // ---------- navigation ----------
 
-const VIEWS = ["status", "devices", "forwards", "about"];
+const VIEWS = ["status", "devices", "forwards", "lan-access", "about"];
 
 function currentView() {
   const v = location.hash.slice(1);
@@ -278,6 +294,7 @@ function renderAll() {
   if (v === "status") renderStatus();
   if (v === "devices") renderDevices();
   if (v === "forwards") renderRules();
+  if (v === "lan-access") renderLANAccess();
   if (v === "about") renderAbout();
   renderDeviceOptions();
 }
@@ -304,6 +321,7 @@ function renderChrome() {
   const online = state.devices.filter((x) => x.online).length;
   $("#nav-devices-count").textContent = online || "";
   $("#nav-forwards-count").textContent = rules().length || "";
+  $("#nav-lan-count").textContent = lanEnabled().length || "";
 }
 
 // --- status ---
@@ -358,7 +376,8 @@ function renderStatus() {
     ul.replaceChildren(...list.map((i) => h("li.issue", { class: i.level },
       h("span.dot", { class: i.level }),
       h("div", null, h("strong", null, i.text), i.detail ? h("span.sub.mono", null, i.detail) : null),
-      i.rule ? h("a.small", { href: "#forwards", onclick: (e) => { e.preventDefault(); showRule(i.rule); } }, "View forward →") : null)));
+      i.rule ? h("a.small", { href: "#forwards", onclick: (e) => { e.preventDefault(); showRule(i.rule); } }, "View forward →") : null,
+      i.lan ? h("a.small", { href: "#lan-access" }, "VPN access →") : null)));
   }
 
   const item = (label, value) => h("div.stat", null, h("span", null, label), h("strong", null, value));
@@ -553,6 +572,59 @@ function renderAbout() {
     kv("Home name", st ? agentName(st) : "—"),
     kv("Home host", st ? `${st.hostname} (agent v${st.version})` : "—"),
   ].flat());
+}
+
+// --- VPN access ---
+
+function lanStatusCell(d, enabled) {
+  if (d.self) return h("span.status-off", null, "Always reachable", h("span.sub", null, "it is the home server"));
+  if (!enabled) return h("span.status-off", null, "Off");
+  if (!state.data.agent.online) return h("span.status-bad", null, "Home agent offline");
+  const l = lan();
+  if (l.error) return h("span.status-bad", { title: l.error }, "Not applied");
+  if (((l.status || {}).ips || []).includes(d.ip)) return h("span.status-ok", null, "Reachable from VPN");
+  if (l.status && l.status.error) return h("span.status-bad", { title: l.status.error }, "Not applied");
+  return h("span.status-off", null, "Syncing…");
+}
+
+function renderLANAccess() {
+  const enabled = lanEnabled();
+  const problems = lanProblems();
+  const ul = $("#lan-issues");
+  ul.hidden = !problems.length;
+  ul.replaceChildren(...problems.map((p) => h("li.issue.warn", null, h("span.dot.warn"),
+    h("div", null, h("strong", null, p.text), h("span.sub.mono", null, p.detail)))));
+
+  // Enabled IPs stay listed even when discovery no longer sees them, so they can be turned off.
+  const list = state.devices.filter((d) => d.online || d.saved || enabled.includes(d.ip));
+  for (const ip of enabled) if (!list.some((d) => d.ip === ip)) list.push({ ip });
+  $("#lan-table tbody").replaceChildren(...list.map((d) => {
+    const on = enabled.includes(d.ip);
+    return h("tr", null,
+      h("td", null, h("span.dot", { class: d.online ? "on" : "", title: d.online ? "online" : "offline" })),
+      h("td", null, deviceLabel(d) || h("span.muted", null, "—"), d.self ? h("span.tag", null, "agent") : null),
+      h("td", null, h("span.mono.select-all", { title: "Click to select" }, d.ip)),
+      h("td", null, lanStatusCell(d, on)),
+      h("td.right", null, d.self ? null : h("label.switch", { title: on ? "Block VPN access" : "Allow VPN access" },
+        h("input", { type: "checkbox", checked: on, onchange: (e) => toggleLAN(d.ip, e.target.checked) }),
+        h("span"))));
+  }));
+  $("#lan-empty").hidden = list.length > 0;
+
+  const st = state.data.agent.status;
+  const subnets = st && st.subnets && st.subnets.length ? st.subnets.join(", ") : "the LAN subnet";
+  $$(".lan-subnets").forEach((el) => (el.textContent = subnets));
+}
+
+async function toggleLAN(ip, enabled) {
+  try {
+    await api("PUT", "/api/lan-access/" + encodeURIComponent(ip), { enabled });
+    await loadState();
+    setTimeout(loadState, 1200); // pick up the agent's result
+  } catch (ex) {
+    if (!(ex instanceof AuthError)) toast(ex.message, true);
+    loadState();
+  }
 }
 
 // ---------- rule actions ----------
